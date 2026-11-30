@@ -6,16 +6,20 @@
   "scripts": {
     "dev": "tsx watch --env-file=../../.env src/index.ts",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "db:migrate": "tsx --env-file=../../.env src/db/migrate.ts",
+    "demo": "tsx --env-file=../../.env scripts/demo.ts"
   },
   "dependencies": {
     "unpdf": "^2.2.1",
-    "zod": "^4.0.17"
+    "zod": "^4.0.17",
+    "pg": "^8.16.3"
   },
   "devDependencies": {
     "@types/node": "^24.3.0",
     "tsx": "^4.20.4",
     "typescript": "^5.9.2",
-    "vitest": "^3.2.4"
+    "vitest": "^3.2.4",
+    "@types/pg": "^8.15.5"
   }
 }

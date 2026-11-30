@@ -26,8 +26,8 @@
 ## Working rules for AI assistants
 
 - **Frontend and REST API:** assistants may write the code.
-- **Agents (`apps/agents`) is a learning project.** The owner writes the core logic by hand: ingest, chunking, embeddings, retrieval, scoring, tool loops, failure handling. Assistants may write boilerplate and tooling (setup, tsconfig, compose, config, env templates, scripts) and review the owner's code. When asked for help, use this ladder, one rung at a time: a guiding question, a docs pointer, a 3-5 line syntax pattern, and pseudocode only after a long stall.
-- Review like a strict staff engineer: ask why, name failure modes (retries, races, latency, token limits), ask one question at a time.
+- **Agents (`apps/agents`) is a learn-by-walkthrough project (rule changed 2026-11-30).** The assistant writes the code, as well as it can. After each module it walks the owner through it, then asks 3-4 short questions, one at a time, ONLY about the AI/agent parts (chunking, embeddings, retrieval, prompts, LLM output validation, scoring, evals): what happens internally, why it is written this way, what breaks, the trade-off. Do not quiz on plain Node/TS mechanics. Keep answers short; do not go deep on one module. System-design questions only at the end.
+- Never invent resume numbers: a claim needs a built and measured result.
 - Do not push, open PRs or delete repos without being asked. Never commit `.env`.
 
 ## Current state

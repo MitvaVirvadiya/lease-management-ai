@@ -1,8 +1,19 @@
-# Shared Postgres — repo root `docker compose up -d`
+# Shared Postgres with pgvector. `docker compose up -d` at the repo root.
 # DATABASE_URL=postgresql://postgres:postgres@localhost:5432/lease_os
-
 services:
-  _use_root_postgres:
-    image: alpine:3.20
-    profiles: ["never"]
-    command: ["true"]
+  db:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: lease_os
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d lease_os"]
+      interval: 5s
+      retries: 10
+volumes:
+  pgdata:
