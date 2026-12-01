@@ -6,16 +6,28 @@ import { useEffect, useState } from "react";
 import { css, cx } from "styled-system/css";
 import { WaxSeal } from "@/components/ui/wax-seal";
 
-const NAV = [
-  { href: "/", label: "Blotter" },
+type Link_ = { href: string; label: string };
+const USER_NAV: Link_[] = [{ href: "/compliance", label: "My leases" }];
+const ADMIN_NAV: Link_[] = [
+  { href: "/admin/documents", label: "All leases" },
+  { href: "/admin/rules", label: "Rulebook" },
+  { href: "/blotter", label: "Blotter" },
   { href: "/pipeline", label: "Matters" },
   { href: "/leases", label: "Docket" },
   { href: "/alerts", label: "Dates" },
   { href: "/chat", label: "Counsel" },
 ];
 
-export function AppShell({ children }: { children: React.ReactNode }) {
+export type ShellUser = { email: string; role: "user" | "admin" } | null;
+
+export function AppShell({ children, user }: { children: React.ReactNode; user: ShellUser }) {
   const path = usePathname();
+  const NAV = user?.role === "admin" ? [...USER_NAV, ...ADMIN_NAV] : user ? USER_NAV : [];
+
+  async function signOut() {
+    await fetch("/api/auth/logout", { method: "POST" });
+    window.location.assign("/login");
+  }
   const [offline, setOffline] = useState(false);
 
   useEffect(() => {
@@ -55,7 +67,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         })}
       >
         <Link
-          href="/"
+          href={user ? "/compliance" : "/login"}
           className={css({
             display: "flex",
             alignItems: "center",
@@ -102,7 +114,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           })}
         >
           {NAV.map((item) => {
-            const active = item.href === "/" ? path === "/" : path.startsWith(item.href);
+            const active = path === item.href || path.startsWith(item.href + "/");
             return (
               <Link
                 key={item.href}
@@ -131,6 +143,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             );
           })}
         </nav>
+        {user && (
+          <div className={css({ display: "flex", alignItems: "center", gap: "10px", flexShrink: 0 })}>
+            <span className={css({ fontSize: "12px", color: "foil", display: { base: "none", md: "inline" } })}>
+              {user.email}
+              {user.role === "admin" ? " (admin)" : ""}
+            </span>
+            <button type="button" onClick={signOut} className={css({ fontSize: "12px", letterSpacing: "0.08em", textTransform: "uppercase", color: "vellum", borderWidth: "1px", borderStyle: "solid", borderColor: "rgba(196,165,116,0.45)", px: "10px", py: "6px", cursor: "pointer", _hover: { bg: "ink.soft" } })}>
+              Sign out
+            </button>
+          </div>
+        )}
       </header>
 
       {offline && (
@@ -145,7 +168,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             fontSize: "13px",
           })}
         >
-          You are offline. The blotter will not refresh until the line returns.
+          You are offline. Pages will not refresh until the connection returns.
         </div>
       )}
 

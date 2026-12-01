@@ -8,7 +8,7 @@ Status: PLAN, not built. Written 2026-12-01. Decisions marked **[D]** need the o
 - Old portfolio routes are **admin-only**.
 - **Not decided yet:** the LLM provider after Mercury shuts down on 2026-12-28.
 - The agents deploy files (`Dockerfile`, `agents.yml`, `DEPLOY.md`) are GCP-specific only in the deploy layer. M5 needs an AWS version: ECR, Secrets Manager, ECS Fargate (or similar), a GitHub OIDC role with least privilege. **AWS service choices and pricing are not verified; research the current docs before M5.**
-- Progress: M1 done (commit `199cfe5`), M2 done, M3 done (API side).
+- Progress: M1 done (commit `199cfe5`), M2 done, M3 done (API side), M4 done (web).
 
 ## What the user gets
 - **User:** register / log in. One page: upload a lease PDF, see the result (decision, score, per-rule verdict with quote and page), see their past documents and re-open any result or the PDF.

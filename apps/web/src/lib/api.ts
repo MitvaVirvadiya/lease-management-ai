@@ -8,7 +8,8 @@ import type {
   SampleItem,
 } from "./types";
 
-const base = () => process.env.NEXT_PUBLIC_API_URL || "http://localhost:4005";
+// the browser never talks to the API directly: it goes through this app's proxy, which adds the login token
+const base = () => "/api/proxy";
 
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${base()}${path}`, {

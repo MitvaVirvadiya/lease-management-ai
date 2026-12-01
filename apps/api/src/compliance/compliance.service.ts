@@ -4,7 +4,7 @@ import { desc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Session } from "../auth/token";
 import { db } from "../db/client";
-import { complianceChecks, leaseDocuments, type CheckReport } from "../db/schema";
+import { complianceChecks, leaseDocuments, users, type CheckReport } from "../db/schema";
 import { RulesService } from "../rules/rules.service";
 import { AGENTS_CLIENT, type AgentsClient } from "./agents.client";
 import { FILE_STORE, type FileStore } from "./file-store";
@@ -115,7 +115,10 @@ export class ComplianceService {
   async getOne(user: Session, id: string) {
     const doc = await this.loadVisible(user, id);
     const checks = await db.select().from(complianceChecks).where(eq(complianceChecks.documentId, doc.id)).orderBy(desc(complianceChecks.createdAt)).limit(50);
-    return { ...toDocDto(doc), checks: checks.map(toCheckDto) };
+    const isOwner = doc.ownerId === user.sub;
+    // an admin looking at someone else's lease is told whose it is; the owner never needs it
+    const owner = !isOwner && user.role === "admin" ? (await db.select({ email: users.email }).from(users).where(eq(users.id, doc.ownerId)).limit(1))[0] : undefined;
+    return { ...toDocDto(doc), isOwner, ...(owner ? { owner } : {}), checks: checks.map(toCheckDto) };
   }
 
   async pdf(user: Session, id: string): Promise<StreamableFile> {
@@ -133,9 +136,9 @@ export class ComplianceService {
   async list(f: ListFilter) {
     const owner = f.ownerId ? sql`d.owner_id = ${f.ownerId}::uuid` : sql`true`;
     const decision = !f.decision ? sql`true` : f.decision === "unchecked" ? sql`c.id is null` : sql`c.decision = ${f.decision}::check_decision`;
-    const rows = await db.execute<{ id: string; filename: string; size_bytes: number; created_at: Date; owner_id: string; owner_email: string; check_id: string | null; decision: string | null; score: number | null; checked_at: Date | null; total: string }>(sql`
-      select d.id, d.filename, d.size_bytes, d.created_at, d.owner_id, u.email as owner_email,
-             c.id as check_id, c.decision, c.score, c.created_at as checked_at, count(*) over() as total
+    const rows = await db.execute<{ id: string; filename: string; size_bytes: number; created_at: string; owner_id: string; owner_email: string; check_id: string | null; decision: string | null; score: number | null; checked_at: string | null; total: string }>(sql`
+      select d.id, d.filename, d.size_bytes, to_char(d.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as created_at, d.owner_id, u.email as owner_email,
+             c.id as check_id, c.decision, c.score, to_char(c.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as checked_at, count(*) over() as total
         from lease_documents d
         join users u on u.id = d.owner_id
         left join lateral (select id, decision, score, created_at from compliance_checks where document_id = d.id order by created_at desc limit 1) c on true

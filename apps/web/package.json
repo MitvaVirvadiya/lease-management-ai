@@ -6,10 +6,13 @@
     "prepare": "panda codegen",
     "dev": "next dev -p 3015",
     "build": "panda codegen && next build",
-    "start": "next start -p 3015"
+    "start": "next start -p 3015",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "e2e": "node e2e/ui-smoke.mjs"
   },
   "dependencies": {
-    "@ark-ui/react": "^5.26.2",
+    "@ark-ui/react": "5.26.2",
     "lucide-react": "^0.542.0",
     "next": "^15.5.2",
     "react": "^19.1.1",
@@ -20,6 +23,8 @@
     "@types/node": "^24.3.0",
     "@types/react": "^19.1.12",
     "@types/react-dom": "^19.1.9",
-    "typescript": "^5.9.2"
+    "typescript": "^5.9.2",
+    "vitest": "^3.2.4",
+    "playwright-core": "^1.55.0"
   }
 }
