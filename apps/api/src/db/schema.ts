@@ -2,6 +2,7 @@ import {
   boolean,
   date,
   doublePrecision,
+  index,
   integer,
   jsonb,
   pgEnum,
@@ -9,6 +10,7 @@ import {
   text,
   timestamp,
   unique,
+  uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
 
@@ -195,3 +197,49 @@ export const rules = pgTable("rules", {
   updatedBy: uuid("updated_by").references(() => users.id, { onDelete: "set null" }),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+// ---- compliance: uploaded leases and their check history ----
+export const checkDecision = pgEnum("check_decision", ["approved", "human_review", "rejected"]);
+
+export const leaseDocuments = pgTable(
+  "lease_documents",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    ownerId: uuid("owner_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    filename: text("filename").notNull(), // as uploaded, sanitised; display only
+    sizeBytes: integer("size_bytes").notNull(),
+    contentHash: text("content_hash").notNull(), // sha256 of the PDF bytes
+    s3Key: text("s3_key").notNull(), // the PDF itself lives in the private bucket, never in the database
+    agentDocumentId: uuid("agent_document_id").notNull(), // the same PDF as indexed by the agents service
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("lease_documents_owner_hash").on(t.ownerId, t.contentHash), // one user, one copy of a file (also settles upload races)
+    index("lease_documents_created_at").on(t.createdAt),
+  ],
+);
+
+export type CheckReport = {
+  results: { ruleId: string; status: string; quote: string | null; heading: string | null; page: number | null; reasoning: string }[];
+  reasons: { ruleId: string; effect: string; why: string }[];
+  rules: unknown[]; // snapshot of the rules this check ran with, so an old result stays explainable after the rulebook changes
+};
+
+export const complianceChecks = pgTable(
+  "compliance_checks",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    documentId: uuid("document_id")
+      .notNull()
+      .references(() => leaseDocuments.id, { onDelete: "cascade" }),
+    decision: checkDecision("decision").notNull(),
+    score: integer("score").notNull(),
+    report: jsonb("report").$type<CheckReport>().notNull(),
+    durationMs: integer("duration_ms").notNull(),
+    agentRunId: integer("agent_run_id"), // rag.check_runs.id in the agents service (null if it did not save)
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("compliance_checks_doc_created").on(t.documentId, t.createdAt)],
+);

@@ -50,6 +50,8 @@ describe.skipIf(!up)("rulebook over HTTP (needs Postgres)", () => {
     await seed();
   });
   afterAll(async () => {
+    await client`truncate rules restart identity`; // leave the shared dev database with the 8 default rules, not whatever this file made
+    await seed();
     await client`delete from users where email like '%@test.invalid'`;
     await app?.close();
     await client.end();

@@ -1,0 +1,175 @@
+import { BadRequestException, Inject, Injectable, Logger, NotFoundException, StreamableFile, UnsupportedMediaTypeException, BadGatewayException, UnprocessableEntityException } from "@nestjs/common";
+import { createHash, randomUUID } from "crypto";
+import { desc, eq, sql } from "drizzle-orm";
+import { z } from "zod";
+import type { Session } from "../auth/token";
+import { db } from "../db/client";
+import { complianceChecks, leaseDocuments, type CheckReport } from "../db/schema";
+import { RulesService } from "../rules/rules.service";
+import { AGENTS_CLIENT, type AgentsClient } from "./agents.client";
+import { FILE_STORE, type FileStore } from "./file-store";
+
+export const MAX_PDF_BYTES = 10 * 1024 * 1024;
+
+type UploadedPdf = { buffer: Buffer; originalname: string };
+type DocRow = typeof leaseDocuments.$inferSelect;
+type CheckRow = typeof complianceChecks.$inferSelect;
+
+// What we require from the agents service's answer before storing it. Anything else is a bug on their side, not a 500 on ours.
+const AgentReportSchema = z.object({
+  decision: z.enum(["approved", "human_review", "rejected"]),
+  score: z.number().int().min(0).max(100),
+  reasons: z.array(z.object({ ruleId: z.string(), effect: z.string(), why: z.string() })),
+  results: z.array(z.object({ ruleId: z.string(), status: z.string(), quote: z.string().nullable(), heading: z.string().nullable(), page: z.number().nullable(), reasoning: z.string() })),
+  runId: z.number().int().nullable().optional(),
+});
+
+const uuid = z.string().uuid();
+// a bad id is "not found", not a database cast error (500)
+const parseId = (id: string): string => {
+  const r = uuid.safeParse(id);
+  if (!r.success) throw new NotFoundException("Document not found");
+  return r.data;
+};
+
+/** Display name only: no path parts, no control characters, no quotes (it ends up in a header). */
+export const cleanFilename = (name: string): string => {
+  const base = (name.split(/[\\/]/).pop() ?? "").replace(/[\u0000-\u001f\u007f"]/g, "").trim().slice(0, 200);
+  return base || "lease.pdf";
+};
+
+const toDocDto = (d: DocRow) => ({ id: d.id, filename: d.filename, sizeBytes: d.sizeBytes, createdAt: d.createdAt });
+const toCheckDto = (c: CheckRow) => ({ id: c.id, decision: c.decision, score: c.score, durationMs: c.durationMs, createdAt: c.createdAt, ...c.report });
+
+export type ListFilter = { ownerId?: string; decision?: "approved" | "human_review" | "rejected" | "unchecked"; limit: number; offset: number };
+
+@Injectable()
+export class ComplianceService {
+  private readonly log = new Logger("ComplianceService");
+
+  constructor(
+    @Inject(FILE_STORE) private readonly store: FileStore,
+    @Inject(AGENTS_CLIENT) private readonly agents: AgentsClient,
+    @Inject(RulesService) private readonly rules: RulesService,
+  ) {}
+
+  /**
+   * Order matters:
+   *  1. cheap checks and the same-file shortcut first (no AI cost, nothing stored),
+   *  2. the agents service next, because it is the one that can say "this PDF is unusable" (scanned, password-protected),
+   *  3. only then S3 and the database, so a bad PDF leaves nothing behind.
+   * If the database write fails after S3 succeeded, the object is deleted again.
+   */
+  async upload(user: Session, file: UploadedPdf | undefined): Promise<{ doc: ReturnType<typeof toDocDto>; created: boolean }> {
+    if (!file) throw new BadRequestException("Send a PDF as multipart field 'file'.");
+    const bytes = file.buffer;
+    // the client-claimed Content-Type proves nothing; real PDFs start with %PDF-
+    if (bytes.length < 5 || bytes.subarray(0, 5).toString("latin1") !== "%PDF-") throw new UnsupportedMediaTypeException("That file is not a PDF.");
+
+    const contentHash = createHash("sha256").update(bytes).digest("hex");
+    const existing = await this.findByHash(user.sub, contentHash);
+    if (existing) return { doc: toDocDto(existing), created: false };
+
+    const filename = cleanFilename(file.originalname);
+    const indexed = await this.agents.index(bytes, filename);
+
+    const s3Key = `leases/${user.sub}/${randomUUID()}.pdf`;
+    await this.store.put(s3Key, bytes, "application/pdf");
+    try {
+      const [row] = await db
+        .insert(leaseDocuments)
+        .values({ ownerId: user.sub, filename, sizeBytes: bytes.length, contentHash, s3Key, agentDocumentId: indexed.documentId })
+        .onConflictDoNothing({ target: [leaseDocuments.ownerId, leaseDocuments.contentHash] })
+        .returning();
+      if (row) return { doc: toDocDto(row), created: true };
+      // someone uploaded the same file at the same moment and won: drop our copy, return theirs
+      await this.dropObject(s3Key);
+      return { doc: toDocDto((await this.findByHash(user.sub, contentHash))!), created: false };
+    } catch (err) {
+      await this.dropObject(s3Key);
+      throw err;
+    }
+  }
+
+  /** Only the owner runs a check (it costs money and is the owner's). */
+  async check(user: Session, id: string) {
+    const doc = await this.loadVisible(user, id, { ownerOnly: true });
+    const rules = await this.rules.activeForAgent(); // whatever is active right now; the snapshot is stored with the result
+    if (rules.length === 0) throw new UnprocessableEntityException("The rulebook has no active rules."); // the rulebook guard should make this impossible; fail clearly if it ever happens
+    const started = Date.now();
+    const parsed = AgentReportSchema.safeParse(await this.agents.check(doc.agentDocumentId, rules));
+    if (!parsed.success) {
+      this.log.error(`agents returned an unexpected report: ${parsed.error.issues.map((i) => i.path.join(".")).join(", ")}`);
+      throw new BadGatewayException("The analysis service returned an unreadable result.");
+    }
+    const r = parsed.data;
+    // the snapshot is what WE sent, not what the other service says it used: that is the record of what this result was judged against
+    const report: CheckReport = { results: r.results, reasons: r.reasons, rules };
+    const [row] = await db
+      .insert(complianceChecks)
+      .values({ documentId: doc.id, decision: r.decision, score: r.score, report, durationMs: Date.now() - started, agentRunId: r.runId ?? null })
+      .returning();
+    return toCheckDto(row!);
+  }
+
+  async getOne(user: Session, id: string) {
+    const doc = await this.loadVisible(user, id);
+    const checks = await db.select().from(complianceChecks).where(eq(complianceChecks.documentId, doc.id)).orderBy(desc(complianceChecks.createdAt)).limit(50);
+    return { ...toDocDto(doc), checks: checks.map(toCheckDto) };
+  }
+
+  async pdf(user: Session, id: string): Promise<StreamableFile> {
+    const doc = await this.loadVisible(user, id);
+    const file = await this.store.get(doc.s3Key);
+    if (!file) {
+      this.log.error(`PDF object missing for document ${doc.id}`);
+      throw new NotFoundException("The file is no longer available.");
+    }
+    const encoded = encodeURIComponent(doc.filename);
+    return new StreamableFile(file.stream, { type: "application/pdf", disposition: `inline; filename="lease.pdf"; filename*=UTF-8''${encoded}`, length: file.size });
+  }
+
+  /** One list for both screens: a user's own documents, or (no ownerId) everyone's with the owner's email. Latest check only. */
+  async list(f: ListFilter) {
+    const owner = f.ownerId ? sql`d.owner_id = ${f.ownerId}::uuid` : sql`true`;
+    const decision = !f.decision ? sql`true` : f.decision === "unchecked" ? sql`c.id is null` : sql`c.decision = ${f.decision}::check_decision`;
+    const rows = await db.execute<{ id: string; filename: string; size_bytes: number; created_at: Date; owner_id: string; owner_email: string; check_id: string | null; decision: string | null; score: number | null; checked_at: Date | null; total: string }>(sql`
+      select d.id, d.filename, d.size_bytes, d.created_at, d.owner_id, u.email as owner_email,
+             c.id as check_id, c.decision, c.score, c.created_at as checked_at, count(*) over() as total
+        from lease_documents d
+        join users u on u.id = d.owner_id
+        left join lateral (select id, decision, score, created_at from compliance_checks where document_id = d.id order by created_at desc limit 1) c on true
+       where ${owner} and ${decision}
+       order by d.created_at desc
+       limit ${f.limit} offset ${f.offset}`);
+    const items = [...rows].map((r) => ({
+      id: r.id,
+      filename: r.filename,
+      sizeBytes: r.size_bytes,
+      createdAt: r.created_at,
+      ...(f.ownerId ? {} : { owner: { id: r.owner_id, email: r.owner_email } }),
+      latestCheck: r.check_id ? { id: r.check_id, decision: r.decision, score: r.score, createdAt: r.checked_at } : null,
+    }));
+    return { items, total: items.length ? Number([...rows][0]!.total) : 0, limit: f.limit, offset: f.offset };
+  }
+
+  // ---- helpers ----
+
+  /** Someone else's document looks exactly like a missing one (404, never 403), so ids cannot be probed. Admins may read (not run checks on) any document. */
+  private async loadVisible(user: Session, id: string, opts: { ownerOnly?: boolean } = {}): Promise<DocRow> {
+    const [doc] = await db.select().from(leaseDocuments).where(eq(leaseDocuments.id, parseId(id))).limit(1);
+    const allowed = doc && (doc.ownerId === user.sub || (user.role === "admin" && !opts.ownerOnly));
+    if (!allowed) throw new NotFoundException("Document not found");
+    return doc;
+  }
+
+  private async findByHash(ownerId: string, contentHash: string): Promise<DocRow | undefined> {
+    const rows = await db.select().from(leaseDocuments).where(sql`${leaseDocuments.ownerId} = ${ownerId} and ${leaseDocuments.contentHash} = ${contentHash}`).limit(1);
+    return rows[0];
+  }
+
+  private async dropObject(key: string) {
+    await this.store.delete(key).catch((e) => this.log.error(`could not delete orphan object ${key}: ${e instanceof Error ? e.message : e}`));
+  }
+}
+
