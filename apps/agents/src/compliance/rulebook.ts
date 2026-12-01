@@ -1,5 +1,10 @@
 export type Severity = "critical" | "major" | "minor";
 
+/** What a failed rule does to the final decision. */
+export type FailAction = "reject" | "review";
+/** What a rule the lease never mentions does: send to a human, or ignore it. */
+export type NotFoundAction = "review" | "ignore";
+
 export type Rule = {
   id: string;
   title: string;
@@ -8,7 +13,16 @@ export type Rule = {
   /** Used for judging: what "compliant" means. The LLM compares the lease text to this sentence. */
   requirement: string;
   severity: Severity;
+  /** Optional admin override. Default comes from severity, see actionsFor(). */
+  failAction?: FailAction;
+  notFoundAction?: NotFoundAction;
 };
+
+/** Defaults by severity: only a proven critical violation auto-rejects; a missing minor clause is ignored; everything else goes to a human. */
+export const actionsFor = (rule: Rule): { fail: FailAction; notFound: NotFoundAction } => ({ fail: rule.failAction ?? (rule.severity === "critical" ? "reject" : "review"), notFound: rule.notFoundAction ?? (rule.severity === "minor" ? "ignore" : "review") });
+
+/** Points per rule when computing the score. */
+export const SEVERITY_WEIGHT: Record<Severity, number> = { critical: 3, major: 2, minor: 1 };
 
 /**
  * Sample rulebook for a residential lease. Demo rules for the project, NOT legal advice.

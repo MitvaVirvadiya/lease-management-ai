@@ -31,3 +31,5 @@ coverage/
 .DS_Store
 *.log
 *.tsbuildinfo
+
+apps/agents/evals/leases/

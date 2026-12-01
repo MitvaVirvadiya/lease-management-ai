@@ -17,10 +17,18 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // 429 = rate limited, 5xx = provider trouble: worth retrying. Other 4xx (bad key, bad request) will never succeed.
 const isRetryable = (status: number) => status === 429 || status >= 500;
 
+/** How long to wait before the next try. A 429 is a per-minute quota, so wait for what the server asks (Retry-After) or back off longer. */
+const waitMs = (status: number, retryAfter: string | null, attempt: number) => {
+  const asked = Number(retryAfter);
+  if (status === 429) return (Number.isFinite(asked) && retryAfter !== null ? Math.min(asked, 60) * 1000 : 2 ** attempt * 2000) + Math.random() * 250;
+  return 2 ** attempt * 250 + Math.random() * 250;
+};
+
 async function embedBatch(texts: string[], task: EmbedTask, cfg: EmbedConfig, fetchFn: typeof fetch): Promise<number[][]> {
   const body = JSON.stringify({ requests: texts.map((text) => ({ model: `models/${cfg.model}`, content: { parts: [{ text }] }, taskType: task, outputDimensionality: cfg.dimensions })) });
 
   for (let attempt = 1; ; attempt++) {
+    let delay = 2 ** attempt * 250 + Math.random() * 250; // exponential backoff + jitter (also used for network errors and timeouts)
     try {
       const res = await fetchFn(`https://generativelanguage.googleapis.com/v1beta/models/${cfg.model}:batchEmbedContents`, { method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": cfg.apiKey }, body, signal: AbortSignal.timeout(TIMEOUT_MS) });
       if (res.ok) {
@@ -29,11 +37,12 @@ async function embedBatch(texts: string[], task: EmbedTask, cfg: EmbedConfig, fe
         return data.embeddings.map((e) => e.values);
       }
       if (!isRetryable(res.status) || attempt === MAX_ATTEMPTS) throw new Error(`Gemini embed failed: HTTP ${res.status}`);
+      delay = waitMs(res.status, res.headers.get("retry-after"), attempt);
     } catch (err) {
       // network errors and timeouts land here; give up on the last attempt or on a non-retryable HTTP error
       if (attempt === MAX_ATTEMPTS || (err instanceof Error && err.message.startsWith("Gemini embed failed"))) throw err;
     }
-    await sleep(2 ** attempt * 250 + Math.random() * 250); // exponential backoff + jitter
+    await sleep(delay);
   }
 }
 

@@ -25,6 +25,17 @@ create table if not exists rag.chunks (
   unique (document_id, chunk_index)
 );
 
+create table if not exists rag.check_runs (
+  id            bigserial primary key,
+  document_id   uuid not null references rag.documents(id) on delete cascade,
+  decision      text not null check (decision in ('approved', 'human_review', 'rejected')),
+  score         int  not null check (score between 0 and 100),
+  rules         jsonb not null,
+  results       jsonb not null,
+  reasons       jsonb not null,
+  created_at    timestamptz not null default now()
+);
+
 create index if not exists chunks_embedding_hnsw on rag.chunks using hnsw (embedding vector_cosine_ops);
 `;
 

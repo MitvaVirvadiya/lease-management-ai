@@ -15,7 +15,7 @@ describe("embedTexts", () => {
   it("retries a 429 then succeeds", async () => {
     const fetchFn = vi
       .fn()
-      .mockResolvedValueOnce(new Response("", { status: 429 }))
+      .mockResolvedValueOnce(new Response("", { status: 429, headers: { "retry-after": "0" } }))
       .mockResolvedValueOnce(ok(1));
     expect(await embedTexts(["x"], "RETRIEVAL_QUERY", cfg, fetchFn as any)).toHaveLength(1);
     expect(fetchFn).toHaveBeenCalledTimes(2);

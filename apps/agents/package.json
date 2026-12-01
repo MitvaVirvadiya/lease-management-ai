@@ -8,7 +8,9 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "db:migrate": "tsx --env-file=../../.env src/db/migrate.ts",
-    "demo": "tsx --env-file=../../.env scripts/demo.ts"
+    "demo": "tsx --env-file=../../.env scripts/demo.ts",
+    "eval:build": "tsx evals/build.ts",
+    "eval": "tsx --env-file=../../.env evals/run.ts"
   },
   "dependencies": {
     "unpdf": "^2.2.1",
@@ -20,6 +22,7 @@
     "tsx": "^4.20.4",
     "typescript": "^5.9.2",
     "vitest": "^3.2.4",
-    "@types/pg": "^8.15.5"
+    "@types/pg": "^8.15.5",
+    "pdf-lib": "^1.17.1"
   }
 }

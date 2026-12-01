@@ -57,3 +57,9 @@ export async function searchChunks(documentId: string, queryEmbedding: number[],
   );
   return rows.map((r) => ({ chunkIndex: r.chunk_index, heading: r.heading, text: r.text, pageStart: r.page_start, pageEnd: r.page_end, score: Number(r.score) }));
 }
+
+/** Save one finished check. `rules` is a snapshot, so the result can still be explained after an admin edits the rulebook. */
+export async function saveCheckRun(run: { documentId: string; decision: string; score: number; rules: unknown; results: unknown; reasons: unknown }): Promise<number> {
+  const { rows } = await getPool().query<{ id: string }>(`insert into rag.check_runs (document_id, decision, score, rules, results, reasons) values ($1, $2, $3, $4, $5, $6) returning id`, [run.documentId, run.decision, run.score, JSON.stringify(run.rules), JSON.stringify(run.results), JSON.stringify(run.reasons)]);
+  return Number(rows[0]!.id);
+}
