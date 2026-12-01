@@ -1,0 +1,25 @@
+/**
+ * First rulebook, inserted once when the `rules` table is empty. Demo rules for a residential lease, NOT legal advice.
+ * Copied from apps/agents (the two apps never import each other). After this seed the database is the source of truth;
+ * the agents service only ever sees the rules the API sends.
+ */
+export type NewRule = {
+  title: string;
+  question: string;
+  requirement: string;
+  severity: "critical" | "major" | "minor";
+  failAction?: "reject" | "review";
+  notFoundAction?: "review" | "ignore";
+};
+
+// Order matters: the identity column numbers them R1..R8 in this order.
+export const DEFAULT_RULES: NewRule[] = [
+  { title: "Rent amount and due date", question: "How much is the monthly rent and when is it due?", requirement: "The lease states the rent amount AND the date or day by which it must be paid each period.", severity: "critical" },
+  { title: "Lease term", question: "What is the start date and the duration or end date of the lease?", requirement: "The lease states a start date and either an end date or a fixed duration.", severity: "critical" },
+  { title: "Security deposit and refund", question: "What is the security deposit and when and how is it refunded?", requirement: "The lease states the deposit amount AND the conditions or timeline for refunding it.", severity: "critical" },
+  { title: "Termination notice of at least 30 days", question: "How much notice is required to terminate the lease?", requirement: "The lease requires a written notice period of at least 30 days to terminate. Less than 30 days is non-compliant.", severity: "major" },
+  { title: "Maintenance responsibilities", question: "Who is responsible for repairs and maintenance?", requirement: "The lease states which repairs and maintenance the landlord handles and which the tenant handles.", severity: "major" },
+  { title: "Landlord entry with notice", question: "Under what conditions can the landlord enter the premises, and with how much notice?", requirement: "The lease requires the landlord to give advance notice (at least 24 hours) before entering, except in emergencies.", severity: "major" },
+  { title: "Late payment terms", question: "What happens if rent is paid late? Are there late fees or interest?", requirement: "The lease states what happens on late payment (fee, interest, or grace period).", severity: "minor" },
+  { title: "Governing law and disputes", question: "Which law governs the lease and how are disputes resolved?", requirement: "The lease names the governing law or jurisdiction and how disputes are handled.", severity: "minor" },
+];

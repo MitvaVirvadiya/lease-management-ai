@@ -176,3 +176,22 @@ export const users = pgTable("users", {
   role: userRole("role").notNull().default("user"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+// ---- compliance rulebook (admin-editable; the agents service receives the ACTIVE rules with every check) ----
+export const ruleSeverity = pgEnum("rule_severity", ["critical", "major", "minor"]);
+export const ruleFailAction = pgEnum("rule_fail_action", ["reject", "review"]);
+export const ruleNotFoundAction = pgEnum("rule_not_found_action", ["review", "ignore"]);
+
+export const rules = pgTable("rules", {
+  // the public id is "R" + number (R1, R2...). An identity column never reuses a number, so an old report's "R3" always means the same rule slot.
+  number: integer("number").primaryKey().generatedAlwaysAsIdentity(),
+  title: text("title").notNull(),
+  question: text("question").notNull(), // what we search the lease for
+  requirement: text("requirement").notNull(), // what "compliant" means (read by the LLM judge)
+  severity: ruleSeverity("severity").notNull(),
+  failAction: ruleFailAction("fail_action"), // null = use the default for the severity
+  notFoundAction: ruleNotFoundAction("not_found_action"),
+  active: boolean("active").notNull().default(true), // rules are deactivated, never deleted
+  updatedBy: uuid("updated_by").references(() => users.id, { onDelete: "set null" }),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});

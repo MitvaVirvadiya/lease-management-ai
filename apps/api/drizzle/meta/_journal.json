@@ -8,6 +8,13 @@
       "when": 1796117785214,
       "tag": "0000_chief_infant_terrible",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796118216832,
+      "tag": "0001_pretty_karen_page",
+      "breakpoints": true
     }
   ]
 }
