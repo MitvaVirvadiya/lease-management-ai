@@ -1,4 +1,5 @@
 import type { JsonChat } from "../llm/chat.js";
+import { getTracer } from "../observability/tracer.js";
 import type { SearchHit } from "../store/store.js";
 import { DEFAULT_RULES, type Rule } from "./rulebook.js";
 import { judgeRule, type RuleResult } from "./verdict.js";
@@ -31,7 +32,15 @@ export async function checkCompliance(retrieve: Retriever, chat: JsonChat, rules
         continue;
       }
       try {
-        const outcome = await Promise.race([(async () => judgeRule(rule, await retrieve(rule), chat, signal))(), deadline]);
+        const outcome = await Promise.race([
+          getTracer().span("rule", { ruleId: rule.id, severity: rule.severity }, async (s) => {
+            const hits = await retrieve(rule);
+            const r = await judgeRule(rule, hits, chat, signal);
+            s.set({ hits: hits.length, status: r.status, page: r.page, quoteFound: r.quote !== null }); // no quote, no reasoning: they contain lease text
+            return r;
+          }),
+          deadline,
+        ]);
         results[i] = outcome === "deadline" ? errorResult(rule.id, "Check deadline exceeded.") : outcome;
       } catch (err) {
         results[i] = errorResult(rule.id, err instanceof Error ? err.message : "unknown error");

@@ -1,6 +1,7 @@
-import { makeJsonChat, type JsonChat } from "../llm/chat.js";
+import { llmConfigFromEnv, makeJsonChat, tracedChat, type JsonChat } from "../llm/chat.js";
 import { searchDocument } from "../pipeline/indexDocument.js";
 import type { EmbedTask } from "../embed/gemini.js";
+import { getTracer } from "../observability/tracer.js";
 import { saveCheckRun } from "../store/store.js";
 import { checkCompliance } from "./checkCompliance.js";
 import { decide, type DecisionReport } from "./decide.js";
@@ -26,14 +27,23 @@ export class CheckUnavailableError extends Error {
 /** The whole A3 + A4 flow for one already-indexed lease: retrieve per rule, judge per rule, decide, save. */
 export async function runCheck(documentId: string, opts: { rules?: Rule[]; chat?: JsonChat; embed?: (t: string[], task: EmbedTask) => Promise<number[][]>; topK?: number; save?: boolean; deadlineMs?: number } = {}): Promise<CheckReport> {
   const rules = opts.rules ?? DEFAULT_RULES;
-  const chat = opts.chat ?? makeJsonChat();
+  const chat = opts.chat ?? tracedChat(makeJsonChat(), llmConfigFromEnv().model);
 
-  const startedAt = Date.now();
-  const signal = AbortSignal.timeout(opts.deadlineMs ?? CHECK_DEADLINE_MS);
-  const results = await checkCompliance((rule) => searchDocument(documentId, rule.question, { topK: opts.topK ?? TOP_K, embed: opts.embed }), chat, rules, { signal });
-  const failed = results.filter((r) => r.status === "error").length;
-  if (failed / rules.length >= MAX_ERROR_RATIO) throw new CheckUnavailableError(`${failed} of ${rules.length} rules failed (provider unavailable or deadline exceeded). Try again later.`);
-  const report = decide(results, rules);
-  const runId = opts.save === false ? null : await saveCheckRun({ documentId, decision: report.decision, score: report.score, rules, results, reasons: report.reasons, durationMs: Date.now() - startedAt });
-  return { ...report, documentId, runId, results, rules };
+  const tracer = getTracer();
+  try {
+    return await tracer.span("lease-check", { documentId, ruleCount: rules.length }, async (s) => {
+      const startedAt = Date.now();
+      const signal = AbortSignal.timeout(opts.deadlineMs ?? CHECK_DEADLINE_MS);
+      const results = await checkCompliance((rule) => searchDocument(documentId, rule.question, { topK: opts.topK ?? TOP_K, embed: opts.embed }), chat, rules, { signal });
+      const failed = results.filter((r) => r.status === "error").length;
+      if (failed / rules.length >= MAX_ERROR_RATIO) throw new CheckUnavailableError(`${failed} of ${rules.length} rules failed (provider unavailable or deadline exceeded). Try again later.`);
+      s.set({ failedRules: failed });
+      const report = decide(results, rules);
+      const runId = opts.save === false ? null : await saveCheckRun({ documentId, decision: report.decision, score: report.score, rules, results, reasons: report.reasons, durationMs: Date.now() - startedAt });
+      s.set({ decision: report.decision, score: report.score, durationMs: Date.now() - startedAt });
+      return { ...report, documentId, runId, results, rules };
+    });
+  } finally {
+    await tracer.flush(); // before replying: a serverless instance may be frozen once the response is sent
+  }
 }

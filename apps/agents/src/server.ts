@@ -8,6 +8,7 @@ import { CheckUnavailableError, runCheck, type CheckReport } from "./compliance/
 import { closePool, getPool } from "./db/pool.js";
 import { migrate } from "./db/migrate.js";
 import { PdfProcessingError } from "./ingest/pdfErrors.js";
+import { initTracing } from "./observability/langfuse.js";
 import { getStats } from "./monitoring/stats.js";
 import { indexDocument } from "./pipeline/indexDocument.js";
 
@@ -74,6 +75,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (process.env.NODE_ENV === "production" && !apiKey) throw new Error("AGENTS_API_KEY must be set in production");
 
   await migrate();
+  const shutdownTracing = initTracing(); // no-op unless LANGFUSE_* keys are set
   const app = buildServer(realDeps, { apiKey });
   const port = Number(process.env.PORT ?? process.env.AGENTS_PORT ?? 4010); // Cloud Run injects PORT
   await app.listen({ port, host: "0.0.0.0" });
@@ -82,6 +84,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   for (const sig of ["SIGTERM", "SIGINT"] as const)
     process.on(sig, async () => {
       await app.close();
+      await shutdownTracing();
       await closePool();
       process.exit(0);
     });

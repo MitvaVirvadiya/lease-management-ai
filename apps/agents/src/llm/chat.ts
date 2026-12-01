@@ -1,3 +1,4 @@
+import { getTracer } from "../observability/tracer.js";
 export type ChatMessage = { role: "system" | "user" | "assistant"; content: string };
 
 export type LlmConfig = { baseUrl: string; model: string; apiKey: string };
@@ -9,7 +10,7 @@ export const llmConfigFromEnv = (env = process.env): LlmConfig => {
 };
 
 /** One chat call that must return JSON matching `jsonSchema`. Returns the raw JSON string; the caller validates it. */
-export type JsonChat = (messages: ChatMessage[], schema: { name: string; schema: object }, opts?: { signal?: AbortSignal }) => Promise<string>;
+export type JsonChat = (messages: ChatMessage[], schema: { name: string; schema: object }, opts?: { signal?: AbortSignal; onUsage?: (u: { input: number; output: number }) => void }) => Promise<string>;
 
 const MAX_ATTEMPTS = 3;
 const TIMEOUT_MS = 30_000; // one attempt; a normal verdict takes about 3 s
@@ -25,7 +26,8 @@ export const makeJsonChat =
       try {
         const res = await fetchFn(`${cfg.baseUrl}/chat/completions`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${cfg.apiKey}` }, body, signal: opts?.signal ? AbortSignal.any([AbortSignal.timeout(TIMEOUT_MS), opts.signal]) : AbortSignal.timeout(TIMEOUT_MS) });
         if (res.ok) {
-          const data = (await res.json()) as { choices?: { message?: { content?: string } }[] };
+          const data = (await res.json()) as { choices?: { message?: { content?: string } }[]; usage?: { prompt_tokens?: number; completion_tokens?: number } };
+          if (typeof data.usage?.prompt_tokens === "number" && typeof data.usage.completion_tokens === "number") opts?.onUsage?.({ input: data.usage.prompt_tokens, output: data.usage.completion_tokens });
           const content = data.choices?.[0]?.message?.content;
           if (!content) throw new Error("LLM returned no content");
           return content;
@@ -40,3 +42,13 @@ export const makeJsonChat =
       await sleep(2 ** attempt * 500 + Math.random() * 250);
     }
   };
+
+/** Wrap a chat so every call is traced as a Langfuse "generation": model, token counts, duration. The messages and the reply are NOT sent. */
+export const tracedChat =
+  (chat: JsonChat, model: string): JsonChat =>
+  (messages, schema, opts) =>
+    getTracer().generation("llm-call", { model, schema: schema.name, promptMessages: messages.length }, async (g) => {
+      const raw = await chat(messages, schema, { ...opts, onUsage: (u) => (g.usage(u), opts?.onUsage?.(u)) });
+      g.set({ replyChars: raw.length });
+      return raw;
+    });

@@ -79,3 +79,7 @@ Setup guide: https://github.com/google-github-actions/auth#workload-identity-fed
 - **Check is synchronous (4 to 20 s).** Fine for a demo. At scale, return a job id and let the caller poll.
 - **Secrets live in Secret Manager**, never in the image or in git.
 - **The Mercury API shuts down on 2026-12-28.** To move providers, change `LLM_BASE_URL`, `LLM_MODEL` and the `LLM_API_KEY` secret, then redeploy. No code change.
+
+## Optional: Langfuse tracing
+
+Add `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` (Secret Manager, same as the other keys) and `LANGFUSE_BASE_URL` (plain env var) to `--set-secrets` / `--set-env-vars`. Without them tracing is off and nothing else changes. Only metadata is sent (rule ids, statuses, token counts, timings), never lease text. Each check flushes before it replies, because Cloud Run may freeze the instance after the response.
