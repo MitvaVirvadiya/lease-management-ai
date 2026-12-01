@@ -1,3 +1,5 @@
+import { z } from "zod";
+
 export type Severity = "critical" | "major" | "minor";
 
 /** What a failed rule does to the final decision. */
@@ -20,6 +22,9 @@ export type Rule = {
 
 /** Defaults by severity: only a proven critical violation auto-rejects; a missing minor clause is ignored; everything else goes to a human. */
 export const actionsFor = (rule: Rule): { fail: FailAction; notFound: NotFoundAction } => ({ fail: rule.failAction ?? (rule.severity === "critical" ? "reject" : "review"), notFound: rule.notFoundAction ?? (rule.severity === "minor" ? "ignore" : "review") });
+
+/** Runtime check for rules arriving over HTTP (the REST API sends the admin's active rules). */
+export const RuleSchema = z.object({ id: z.string().min(1).max(40), title: z.string().min(1).max(200), question: z.string().min(1).max(500), requirement: z.string().min(1).max(1000), severity: z.enum(["critical", "major", "minor"]), failAction: z.enum(["reject", "review"]).optional(), notFoundAction: z.enum(["review", "ignore"]).optional() });
 
 /** Points per rule when computing the score. */
 export const SEVERITY_WEIGHT: Record<Severity, number> = { critical: 3, major: 2, minor: 1 };

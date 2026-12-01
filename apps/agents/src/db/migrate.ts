@@ -1,4 +1,5 @@
 import { closePool, getPool } from "./pool.js";
+import { pathToFileURL } from "node:url";
 
 // The agents own the `rag` schema. The REST API's Drizzle `db:push` only manages `public`, so the two never touch each other's tables.
 export const migrateSql = (dimensions: number) => `
@@ -44,7 +45,7 @@ export const migrate = async (dimensions = Number(process.env.EMBED_DIMENSIONS ?
 };
 
 // `npm run db:migrate -w @lease-os/agents`
-if (import.meta.url === `file:///${process.argv[1]?.replace(/\\/g, "/")}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   await migrate();
   console.log("rag schema ready");
   await closePool();

@@ -103,3 +103,23 @@ describe("checkCompliance", () => {
     expect(peak).toBeLessThanOrEqual(3);
   });
 });
+
+describe("checkCompliance deadline", () => {
+  const notFound = JSON.stringify({ status: "not_found", quote: null, reasoning: "n/a" });
+
+  it("stops at the deadline: slow LLM calls become error results and the check returns quickly", async () => {
+    const slowChat = vi.fn(async () => (await new Promise((r) => setTimeout(r, 2000)), notFound));
+    const started = Date.now();
+    const results = await checkCompliance(async () => hits, slowChat as any, DEFAULT_RULES, { signal: AbortSignal.timeout(60) });
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(results.every((r) => r.status === "error" && r.reasoning.includes("deadline"))).toBe(true);
+  });
+
+  it("a stuck retrieval cannot hold the check past the deadline either", async () => {
+    const never = () => new Promise<SearchHit[]>(() => {});
+    const started = Date.now();
+    const results = await checkCompliance(never, vi.fn() as any, DEFAULT_RULES, { signal: AbortSignal.timeout(60) });
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(results.every((r) => r.status === "error")).toBe(true);
+  });
+});

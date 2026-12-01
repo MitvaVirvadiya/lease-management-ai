@@ -33,5 +33,7 @@
 
 ## Current state
 
-- `apps/agents/src/ingest/`: PDF text extraction (`unpdf`) with quality checks and typed errors (`PdfProcessingError`: `INVALID_PDF`, `PASSWORD_PROTECTED`, `EMPTY_PDF`, `NO_EXTRACTABLE_TEXT`, `LOW_TEXT_DENSITY`). Tested against `apps/agents/docs/*.pdf`.
-- Next for agents: chunking, embeddings (pgvector), rulebook retrieval, score and `approved | human_review | rejected`.
+- `apps/agents` is a Fastify service (`npm run dev:agents`): `POST /documents` (PDF in, chunked, embedded, stored in pgvector), `POST /documents/:id/check` (rules judged by an LLM, then `decide()` gives `approved | human_review | rejected`). `x-api-key` required when `AGENTS_API_KEY` is set (mandatory in production).
+- Flow: `ingest/` (clean text) -> `chunk/` (by clause) -> `embed/` (Gemini) -> `store/` (pgvector, schema `rag`) -> `compliance/` (rules, grounded verdicts, `decide`) -> `evals/` (11 synthetic leases, see `evals/RESULTS.md`).
+- Deploy: `apps/agents/Dockerfile`, `.github/workflows/agents.yml`, `apps/agents/DEPLOY.md` (Cloud Run). Not deployed yet.
+- Next: rules in the database with admin CRUD (REST API owns the table and sends rules in the check request), then the web page.

@@ -1,0 +1,12 @@
+**/node_modules
+**/dist
+.git
+.env
+.env.*
+!.env.example
+apps/agents/evals/leases
+apps/web/*
+!apps/web/package.json
+apps/api/uploads
+**/.next
+**/*.log

@@ -60,7 +60,7 @@ const parseVerdict = (raw: string): LlmVerdict => {
  *  1. Shape: the reply must parse and match the schema. If not, ask again once, telling the model what was wrong.
  *  2. Grounding: a compliant/non_compliant answer must carry a quote that exists in the retrieved text. If not, it is `unverified`.
  */
-export async function judgeRule(rule: Rule, hits: SearchHit[], chat: JsonChat): Promise<RuleResult> {
+export async function judgeRule(rule: Rule, hits: SearchHit[], chat: JsonChat, signal?: AbortSignal): Promise<RuleResult> {
   const base = { ruleId: rule.id, quote: null, heading: null, page: null };
   if (hits.length === 0) return { ...base, status: "not_found", reasoning: "No text retrieved for this rule." };
 
@@ -71,7 +71,7 @@ export async function judgeRule(rule: Rule, hits: SearchHit[], chat: JsonChat): 
 
   let lastProblem = "";
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-    const raw = await chat(messages, jsonSchema());
+    const raw = await chat(messages, jsonSchema(), { signal });
     let verdict: LlmVerdict;
     try {
       verdict = parseVerdict(raw);

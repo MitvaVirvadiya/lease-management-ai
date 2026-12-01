@@ -9,21 +9,21 @@ export const llmConfigFromEnv = (env = process.env): LlmConfig => {
 };
 
 /** One chat call that must return JSON matching `jsonSchema`. Returns the raw JSON string; the caller validates it. */
-export type JsonChat = (messages: ChatMessage[], schema: { name: string; schema: object }) => Promise<string>;
+export type JsonChat = (messages: ChatMessage[], schema: { name: string; schema: object }, opts?: { signal?: AbortSignal }) => Promise<string>;
 
 const MAX_ATTEMPTS = 3;
-const TIMEOUT_MS = 60_000;
+const TIMEOUT_MS = 30_000; // one attempt; a normal verdict takes about 3 s
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Any OpenAI-compatible endpoint (Inception, OpenRouter, a local server...). Swapping provider = changing env vars only. */
 export const makeJsonChat =
   (cfg: LlmConfig = llmConfigFromEnv(), fetchFn: typeof fetch = fetch): JsonChat =>
-  async (messages, { name, schema }) => {
+  async (messages, { name, schema }, opts) => {
     const body = JSON.stringify({ model: cfg.model, messages, temperature: 0.5, response_format: { type: "json_schema", json_schema: { name, strict: true, schema } } });
 
     for (let attempt = 1; ; attempt++) {
       try {
-        const res = await fetchFn(`${cfg.baseUrl}/chat/completions`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${cfg.apiKey}` }, body, signal: AbortSignal.timeout(TIMEOUT_MS) });
+        const res = await fetchFn(`${cfg.baseUrl}/chat/completions`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${cfg.apiKey}` }, body, signal: opts?.signal ? AbortSignal.any([AbortSignal.timeout(TIMEOUT_MS), opts.signal]) : AbortSignal.timeout(TIMEOUT_MS) });
         if (res.ok) {
           const data = (await res.json()) as { choices?: { message?: { content?: string } }[] };
           const content = data.choices?.[0]?.message?.content;
@@ -33,8 +33,10 @@ export const makeJsonChat =
         // 429 / 5xx are temporary; any other 4xx (bad key, bad schema) will fail every time
         if (!(res.status === 429 || res.status >= 500) || attempt === MAX_ATTEMPTS) throw new Error(`LLM call failed: HTTP ${res.status}`);
       } catch (err) {
-        if (attempt === MAX_ATTEMPTS || (err instanceof Error && err.message.startsWith("LLM call failed"))) throw err;
+        // the caller's deadline passed: stop at once, do not retry
+        if (opts?.signal?.aborted || attempt === MAX_ATTEMPTS || (err instanceof Error && err.message.startsWith("LLM call failed"))) throw err;
       }
+      if (opts?.signal?.aborted) throw new Error("LLM call aborted: check deadline exceeded");
       await sleep(2 ** attempt * 500 + Math.random() * 250);
     }
   };
