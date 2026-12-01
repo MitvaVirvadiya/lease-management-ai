@@ -3,11 +3,13 @@ import { config } from "dotenv";
 import { resolve } from "path";
 import { NestFactory } from "@nestjs/core";
 import { AppModule } from "./app.module";
+import { jwtSecret } from "./auth/token";
 
 config({ path: resolve(__dirname, "../../../.env") });
 config({ path: resolve(__dirname, "../../.env") });
 
 async function bootstrap() {
+  jwtSecret(); // refuse to start without a real secret
   const app = await NestFactory.create(AppModule);
   const origin = process.env.WEB_ORIGIN || "http://localhost:3015";
   const origins = Array.from(

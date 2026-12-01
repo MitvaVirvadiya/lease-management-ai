@@ -1,6 +1,9 @@
 import { Body, Controller, Get, Inject, Param, Post } from "@nestjs/common";
+import { Roles } from "../auth/guards";
 import { ChatService } from "./chat.service";
 
+// the original portfolio features: admin only until they get their own access rules
+@Roles("admin")
 @Controller("api/chat")
 export class ChatController {
   constructor(@Inject(ChatService) private readonly chat: ChatService) {}

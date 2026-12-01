@@ -11,12 +11,16 @@ import {
 } from "@nestjs/common";
 import { FileInterceptor } from "@nestjs/platform-express";
 import { memoryStorage } from "multer";
+import { Public, Roles } from "../auth/guards";
 import { LeasesService } from "./leases.service";
 
+// the original portfolio features: admin only until they get their own access rules (health stays open)
+@Roles("admin")
 @Controller()
 export class LeasesController {
   constructor(@Inject(LeasesService) private readonly leases: LeasesService) {}
 
+  @Public()
   @Get("health")
   async health() {
     let dbOk = false;
