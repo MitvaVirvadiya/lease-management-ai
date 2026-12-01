@@ -1,6 +1,6 @@
 # Compliance app plan (login, upload + check, history, admin, rulebook, deploy)
 
-Status: PLAN, not built. Written 2026-12-01. Decisions marked **[D]** need the owner's answer.
+Status (2026-12-01, end of day): **M1 to M4 are built, tested and pushed. M5 (deploy to AWS) and M6 (hardening) are not started.** Written 2026-12-01. Decisions marked **[D]** needed the owner's answer; the ones taken are listed under 'Decisions taken'.
 
 ## Decisions taken 2026-12-01 ("defaults" + AWS)
 - Cloud is **AWS** (free credits), not GCP. PDFs go to a **private S3 bucket**; the DB holds only the object key. Downloads go through the API (it checks ownership, then streams from S3 or hands out a short-lived presigned URL), never a public bucket.
@@ -8,7 +8,9 @@ Status: PLAN, not built. Written 2026-12-01. Decisions marked **[D]** need the o
 - Old portfolio routes are **admin-only**.
 - **Not decided yet:** the LLM provider after Mercury shuts down on 2026-12-28.
 - The agents deploy files (`Dockerfile`, `agents.yml`, `DEPLOY.md`) are GCP-specific only in the deploy layer. M5 needs an AWS version: ECR, Secrets Manager, ECS Fargate (or similar), a GitHub OIDC role with least privilege. **AWS service choices and pricing are not verified; research the current docs before M5.**
-- Progress: M1 done (commit `199cfe5`), M2 done, M3 done (API side), M4 done (web).
+- Progress: M1 done (commit `199cfe5`), M2 done (`973fa53`), M3 done (`ac850df`), M4 done (`6db52df`). All on branch `claude/agents-app`.
+- **Next: M5.** Read the current AWS docs and pricing first (nothing about AWS services was verified). Open decision before a useful deploy: the LLM that replaces Mercury (shuts down 2026-12-28).
+- Everything about getting started on another machine: `docs/new-machine-setup.md`.
 
 ## What the user gets
 - **User:** register / log in. One page: upload a lease PDF, see the result (decision, score, per-rule verdict with quote and page), see their past documents and re-open any result or the PDF.

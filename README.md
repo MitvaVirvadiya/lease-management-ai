@@ -1,5 +1,21 @@
 # Lease OS — Wax-seal counsel
 
+> ## Two products in this repo
+>
+> 1. **Lease compliance checker (the current work, branch `claude/agents-app`).** Users log in, upload a lease PDF, and get a decision (`approved`, `human_review` or `rejected`) with the exact quote and page behind every rule. Admins see everyone's leases and edit the rulebook. Built from `apps/agents` (RAG + LLM judge), `apps/api` (auth, rules, documents, S3) and `apps/web`. **Start with `docs/new-machine-setup.md` and `CLAUDE.md` ("Current state").**
+> 2. **The original lease portfolio console** described in the rest of this README (Wax-seal counsel). It still runs, but its pages and API routes are now **admin-only**: sign in as an admin first.
+>
+> Compliance app in one picture:
+>
+> ```
+> Browser -> web (Next.js :3015)  --Bearer token from an httpOnly cookie-->  api (NestJS :4005)  --x-api-key + active rules-->  agents (Fastify :4010)
+>                                                                              |  Postgres (users, rules, documents, checks)         |  Postgres + pgvector (chunks, runs)
+>                                                                              |  S3 (lease PDFs; local dev: adobe/s3mock :9090)      |  Gemini embeddings, LLM judge, Langfuse (metadata only)
+> ```
+>
+> Status: login, upload + check, history, admin lists and the rulebook editor are built and tested. **Not deployed anywhere.** The AWS deploy (M5) and hardening (M6) are next; see `docs/compliance-app-plan.md`.
+
+
 In-house real-estate counsel for **Northstar Retail**: upload a commercial lease, extract 50+ fields, human-seal the particulars, then commit an outlet, rent schedule, and critical-date alerts. A six-stage matter pipeline and a tool-grounded portfolio chat sit on top.
 
 This is a designed product for counsel + store development — not a CRM grid.
@@ -57,16 +73,17 @@ Point this at Neon / Supabase / local by changing `DATABASE_URL` only. There are
 ## Run locally
 
 ```bash
-cp .env.example .env          # already wired for local compose
-docker compose -f ../docker-compose.yml --project-directory .. up -d
+cp .env.example .env          # then fill in JWT_SECRET and the other keys (see docs/new-machine-setup.md)
+docker compose up -d          # from the repo root: Postgres + pgvector and the local S3
 npm install
-npm run db:push
-npm run db:seed
+npm run db:migrate            # Drizzle migrations (db:push is the old way and no longer the supported one)
+ADMIN_EMAIL=you@example.com ADMIN_PASSWORD='at-least-10-chars' npm run db:seed-admin -w @lease-os/api
+npm run db:seed               # portfolio demo data (only the old product needs it)
 npm run dev:api               # :4005
 npm run dev:web               # :3015
 ```
 
-Open `http://localhost:3015`. Health: `http://localhost:4005/health`.
+Open `http://localhost:3015` and sign in with that admin. Health: `http://localhost:4005/health`. For the compliance app also run `npm run dev:agents` (port 4010).
 
 `db:seed` is idempotent in the demo sense: it rebuilds the 12-instrument blotter to a known state.
 
@@ -115,6 +132,10 @@ Instruments live in `data/samples/` after seed (text + a few generated PDFs).
 | `npm run db:migrate` | Drizzle migrate |
 | `npm run db:push` | Push schema |
 | `npm run db:seed` | Rebuild blotter + write samples |
+| `npm run db:seed-admin -w @lease-os/api` | Create or reset an admin (needs `ADMIN_EMAIL`, `ADMIN_PASSWORD`) |
+| `npm run dev:agents` | Agents service on :4010 |
+| `npm run test:agents`, `npm test -w @lease-os/api`, `npm test -w @lease-os/web` | Tests (API tests need Postgres and the `s3` compose service) |
+| `npm run e2e -w @lease-os/web` | Real-browser smoke test (needs the whole stack and the real LLM) |
 
 ---
 

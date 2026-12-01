@@ -1,3 +1,5 @@
+> **Superseded in part (2026-12-01):** the owner decided to deploy on **AWS**, not Google Cloud. This guide is the Cloud Run version and is kept as a reference. The image (`apps/agents/Dockerfile`) is cloud-agnostic; only the deploy layer below (Artifact Registry, Secret Manager, Workload Identity Federation, `deploy-cloudrun`) is GCP-specific. The AWS guide (ECR, Secrets Manager, a container service, a GitHub OIDC role) has NOT been written yet; it is milestone M5 in `docs/compliance-app-plan.md`. Verify the current AWS docs and pricing before writing it. Nothing is deployed.
+
 # Deploying the agents service to Google Cloud Run
 
 Cloud Run runs the container from `apps/agents/Dockerfile`. It scales to zero when idle, so a demo costs close to nothing.
