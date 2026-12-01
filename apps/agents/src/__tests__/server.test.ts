@@ -6,7 +6,7 @@ import { CheckUnavailableError } from "../compliance/runCheck.js";
 const KEY = "test-key-123";
 const DOC = "0b9a1f6e-6c1c-4a8e-9b53-0d6b6a1f2c11";
 
-const makeDeps = (over: Partial<Deps> = {}): Deps => ({ index: vi.fn(async () => ({ documentId: DOC, chunkCount: 10, alreadyExisted: false })), check: vi.fn(async (documentId) => ({ documentId, decision: "approved", score: 100, reasons: [], runId: 1, results: [], rules: [] }) as any), ping: vi.fn(async () => 1), ...over });
+const makeDeps = (over: Partial<Deps> = {}): Deps => ({ index: vi.fn(async () => ({ documentId: DOC, chunkCount: 10, alreadyExisted: false })), check: vi.fn(async (documentId) => ({ documentId, decision: "approved", score: 100, reasons: [], runId: 1, results: [], rules: [] }) as any), ping: vi.fn(async () => 1), stats: vi.fn(async (days: number) => ({ windowDays: days, totalChecks: 0 }) as any), ...over });
 
 const upload = (mimetype = "application/pdf", field = "file") => {
   const boundary = "----b";
@@ -97,5 +97,14 @@ describe("POST /documents/:id/check", () => {
     expect(res.statusCode).toBe(503);
     expect(res.headers["retry-after"]).toBe("30");
     expect(res.json()).toMatchObject({ error: "UPSTREAM_UNAVAILABLE" });
+  });
+
+  it("GET /stats needs the key, validates days, and passes it through", async () => {
+    const deps = makeDeps();
+    const app = server(deps);
+    expect((await app.inject("/stats")).statusCode).toBe(401);
+    expect((await app.inject({ url: "/stats?days=abc", headers: { "x-api-key": KEY } })).statusCode).toBe(400);
+    expect((await app.inject({ url: "/stats?days=30", headers: { "x-api-key": KEY } })).json()).toMatchObject({ windowDays: 30 });
+    expect(deps.stats).toHaveBeenCalledWith(30);
   });
 });

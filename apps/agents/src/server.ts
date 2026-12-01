@@ -8,11 +8,12 @@ import { CheckUnavailableError, runCheck, type CheckReport } from "./compliance/
 import { closePool, getPool } from "./db/pool.js";
 import { migrate } from "./db/migrate.js";
 import { PdfProcessingError } from "./ingest/pdfErrors.js";
+import { getStats } from "./monitoring/stats.js";
 import { indexDocument } from "./pipeline/indexDocument.js";
 
-export type Deps = { index: (pdf: Buffer, filename?: string) => Promise<{ documentId: string; chunkCount: number; alreadyExisted: boolean }>; check: (documentId: string, rules?: z.infer<typeof RuleSchema>[]) => Promise<CheckReport>; ping: () => Promise<unknown> };
+export type Deps = { index: (pdf: Buffer, filename?: string) => Promise<{ documentId: string; chunkCount: number; alreadyExisted: boolean }>; check: (documentId: string, rules?: z.infer<typeof RuleSchema>[]) => Promise<CheckReport>; ping: () => Promise<unknown>; stats: (days: number) => ReturnType<typeof getStats> };
 
-const realDeps: Deps = { index: (pdf, filename) => indexDocument(pdf, { filename }), check: (documentId, rules) => runCheck(documentId, { rules }), ping: () => getPool().query("select 1") };
+const realDeps: Deps = { index: (pdf, filename) => indexDocument(pdf, { filename }), check: (documentId, rules) => runCheck(documentId, { rules }), ping: () => getPool().query("select 1"), stats: (days) => getStats(days) };
 
 const safeEqual = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
@@ -42,6 +43,11 @@ export function buildServer(deps: Deps = realDeps, opts: { apiKey?: string } = {
   app.get("/health", async () => {
     await deps.ping();
     return { ok: true };
+  });
+
+  app.get("/stats", async (req) => {
+    const { days } = z.object({ days: z.coerce.number().int().min(1).max(365).default(7) }).parse(req.query);
+    return deps.stats(days);
   });
 
   app.post("/documents", async (req, reply) => {

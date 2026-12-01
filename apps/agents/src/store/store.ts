@@ -59,7 +59,7 @@ export async function searchChunks(documentId: string, queryEmbedding: number[],
 }
 
 /** Save one finished check. `rules` is a snapshot, so the result can still be explained after an admin edits the rulebook. */
-export async function saveCheckRun(run: { documentId: string; decision: string; score: number; rules: unknown; results: unknown; reasons: unknown }): Promise<number> {
-  const { rows } = await getPool().query<{ id: string }>(`insert into rag.check_runs (document_id, decision, score, rules, results, reasons) values ($1, $2, $3, $4, $5, $6) returning id`, [run.documentId, run.decision, run.score, JSON.stringify(run.rules), JSON.stringify(run.results), JSON.stringify(run.reasons)]);
+export async function saveCheckRun(run: { documentId: string; decision: string; score: number; rules: unknown; results: unknown; reasons: unknown; durationMs?: number }): Promise<number> {
+  const { rows } = await getPool().query<{ id: string }>(`insert into rag.check_runs (document_id, decision, score, rules, results, reasons, duration_ms) values ($1, $2, $3, $4, $5, $6, $7) returning id`, [run.documentId, run.decision, run.score, JSON.stringify(run.rules), JSON.stringify(run.results), JSON.stringify(run.reasons), run.durationMs ?? null]);
   return Number(rows[0]!.id);
 }

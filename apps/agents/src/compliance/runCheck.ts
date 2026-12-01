@@ -28,11 +28,12 @@ export async function runCheck(documentId: string, opts: { rules?: Rule[]; chat?
   const rules = opts.rules ?? DEFAULT_RULES;
   const chat = opts.chat ?? makeJsonChat();
 
+  const startedAt = Date.now();
   const signal = AbortSignal.timeout(opts.deadlineMs ?? CHECK_DEADLINE_MS);
   const results = await checkCompliance((rule) => searchDocument(documentId, rule.question, { topK: opts.topK ?? TOP_K, embed: opts.embed }), chat, rules, { signal });
   const failed = results.filter((r) => r.status === "error").length;
   if (failed / rules.length >= MAX_ERROR_RATIO) throw new CheckUnavailableError(`${failed} of ${rules.length} rules failed (provider unavailable or deadline exceeded). Try again later.`);
   const report = decide(results, rules);
-  const runId = opts.save === false ? null : await saveCheckRun({ documentId, decision: report.decision, score: report.score, rules, results, reasons: report.reasons });
+  const runId = opts.save === false ? null : await saveCheckRun({ documentId, decision: report.decision, score: report.score, rules, results, reasons: report.reasons, durationMs: Date.now() - startedAt });
   return { ...report, documentId, runId, results, rules };
 }

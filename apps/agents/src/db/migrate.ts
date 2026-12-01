@@ -37,6 +37,9 @@ create table if not exists rag.check_runs (
   created_at    timestamptz not null default now()
 );
 
+alter table rag.check_runs add column if not exists duration_ms int;
+create index if not exists check_runs_created_at on rag.check_runs (created_at);
+
 create index if not exists chunks_embedding_hnsw on rag.chunks using hnsw (embedding vector_cosine_ops);
 `;
 
