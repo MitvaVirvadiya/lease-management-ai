@@ -67,4 +67,4 @@ See `CLAUDE.md` ("Current state") and `docs/compliance-app-plan.md`. M1 to M4 ar
 Interview log: every module has an entry in `project_dev_log.md` in the career-agent repo (find it through `docs/machine-paths.md`).
 
 ## Verification note
-On 2026-12-01 the pushed branch was cloned fresh into an empty folder and `npm ci`, the three typechecks, the unit tests and the web production build were run there. See the end of the handoff in the career-agent repo for the exact results.
+On 2026-12-01 the pushed branch (`265386f`) was cloned fresh into an empty folder with no `.env`. There: `npm ci` worked; `typecheck` for agents, api and web had 0 errors; tests passed (agents 72, API 47, web 7, with the local Postgres and S3 compose services running); and the production builds of web, api and agents all succeeded. Not run in that clone: the browser smoke test and anything that needs real API keys.
