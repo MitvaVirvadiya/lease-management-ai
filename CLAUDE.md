@@ -27,6 +27,7 @@
 
 - **Frontend and REST API:** assistants may write the code.
 - **Agents (`apps/agents`) is a learn-by-walkthrough project (rule changed 2026-11-30).** The assistant writes the code, as well as it can. After each module it walks the owner through it, then asks 3-4 short questions, one at a time, ONLY about the AI/agent parts (chunking, embeddings, retrieval, prompts, LLM output validation, scoring, evals): what happens internally, why it is written this way, what breaks, the trade-off. Do not quiz on plain Node/TS mechanics. Keep answers short; do not go deep on one module. System-design questions only at the end.
+- After every walkthrough answer, log the question, the owner's answer, the corrected answer and a 1-5 score in `../career-agent/interviews/qa_log.md`, repeated mistakes in `lessons.md`, and weak topics in `../career-agent/03_skill_gap_and_builds.md`. Wait for the owner to say "start" before building the next module.
 - Never invent resume numbers: a claim needs a built and measured result.
 - Do not push, open PRs or delete repos without being asked. Never commit `.env`.
 
