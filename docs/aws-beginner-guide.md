@@ -236,7 +236,7 @@ aws iam create-role --role-name lease-os-github --assume-role-policy-document fi
 aws iam put-role-policy --role-name lease-os-github --policy-name deploy --policy-document file://gh-policy.json
 ```
    - **Which branch deploys is your decision.** The trust line above only lets the `main` branch of the repo assume the role. Today the compliance work lives on `claude/agents-app`, and `main` of the lease repo does not have it. Either merge it into `main` first (your call; rules for this repo say never push to `main` without being asked), or change `refs/heads/main` to `refs/heads/claude/agents-app` while testing, then back.
-2. **GitHub side:** repo > Settings > Secrets and variables > Actions > **Variables** > New repository variable (these are not secret): `AWS_ROLE_ARN` (the ARN of `lease-os-github`), `AWS_REGION` (`us-east-1`), `EC2_INSTANCE_ID` (`i-...`), `DEPLOY_ENABLED` (`true` when you are ready). Settings > Actions > General > Workflow permissions: leave "Read repository contents" (the workflow asks for the extra permissions it needs).
+2. **GitHub side:** repo > Settings > Secrets and variables > Actions > **Variables** > New repository variable (these are not secret): `AWS_ROLE_ARN` (the ARN of `lease-os-github`), `AWS_REGION` (`us-east-1`), `EC2_INSTANCE_ID` (`i-...`). **Create these three now. Do NOT create `DEPLOY_ENABLED` yet:** it is the on/off switch of the deploy job (the job runs only when the variable exists and equals `true`; without it the job is shown as skipped, not failed). You add it in step 5b below, after the server has had its first manual deploy. Settings > Actions > General > Workflow permissions: leave "Read repository contents" (the workflow asks for the extra permissions it needs).
 3. **First run, by hand:** Actions tab > deploy > Run workflow. The `images` job builds three ARM images and pushes them to ghcr.io (first run: 10 to 20 minutes; later runs are faster thanks to the build cache). Make the three packages **public** (see 1.1). If the `ubuntu-24.04-arm` runner is not offered for your account, change the `runs-on` line to `ubuntu-latest` and add the QEMU step: slower, same result.
 4. **First time on the server** (Session Manager, then `sudo -iu ubuntu`):
 ```bash
@@ -255,6 +255,7 @@ SEED_USERS_JSON='[{"email":"user1@example.com","password":"..."},{"email":"user2
   docker compose -f docker-compose.prod.yml run --rm --no-deps -e SEED_USERS_JSON api npm run db:seed-users
 ```
    These are **not** run on every deploy on purpose: re-running resets those passwords.
+5b. **Switch the deploy job on (only after steps 3, 4 and 5 worked: images built and public, the site loads from a manual `./deploy.sh`, accounts created).** Repo > Settings > Secrets and variables > Actions > Variables > New repository variable: name `DEPLOY_ENABLED`, value `true` (lowercase, a Variable, not a Secret). Then run the **deploy** workflow again from the Actions tab (Branch: `main`): the `deploy` job should now run and finish green. If you switch it on earlier, the job fails because the repo is not on the server yet. To turn it off again, set the value to `false` or delete the variable.
 6. **Switch on deploy-on-push:** in `.github/workflows/deploy.yml` replace
 ```yaml
 on:
