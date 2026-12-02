@@ -1,0 +1,44 @@
+name: ci
+
+# CI = Continuous Integration: on every pull request and every push to main, GitHub starts a fresh Linux machine,
+# installs the project and runs the checks. A red check means "do not merge". The agents have their own file (agents.yml).
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  api-and-web:
+    runs-on: ubuntu-latest
+    services: # throwaway helper containers that live only for this job (same ones as docker-compose.yml)
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: lease_os
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres -d lease_os"
+          --health-interval 5s --health-retries 10
+      s3:
+        image: adobe/s3mock
+        env:
+          COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS: lease-pdfs
+        ports: ["9090:9090"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run typecheck -w @lease-os/api
+      - run: npm run typecheck -w @lease-os/web
+      - run: npm test -w @lease-os/api # includes the access-control (IDOR) tests and the daily upload cap
+      - run: npm test -w @lease-os/web
+      - run: npm run build -w @lease-os/web # catches build errors that `next dev` hides

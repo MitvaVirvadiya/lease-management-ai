@@ -49,7 +49,8 @@ export const StatusBadge = ({ status }: { status: RuleStatus }) => (
 
 export const SeverityTag = ({ severity }: { severity: Severity }) => <Badge tone="neutral">{severity}</Badge>;
 
-export const when = (iso: string) => new Date(iso).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" });
+// A fixed timeZone on purpose: without it the server (UTC in a container) and the browser print different text, React cannot hydrate and throws error #418.
+export const when = (iso: string) => new Date(iso).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" });
 export const kb = (bytes: number) => (bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
 
 export const eyebrow = css({ fontSize: "11px", letterSpacing: "0.18em", textTransform: "uppercase", color: "foil", mb: "8px" });

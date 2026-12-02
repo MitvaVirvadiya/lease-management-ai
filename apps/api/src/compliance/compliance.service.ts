@@ -1,4 +1,4 @@
-import { BadRequestException, Inject, Injectable, Logger, NotFoundException, StreamableFile, UnsupportedMediaTypeException, BadGatewayException, UnprocessableEntityException } from "@nestjs/common";
+import { BadRequestException, HttpException, HttpStatus, Inject, Injectable, Logger, NotFoundException, StreamableFile, UnsupportedMediaTypeException, BadGatewayException, UnprocessableEntityException } from "@nestjs/common";
 import { createHash, randomUUID } from "crypto";
 import { desc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -10,6 +10,12 @@ import { AGENTS_CLIENT, type AgentsClient } from "./agents.client";
 import { FILE_STORE, type FileStore } from "./file-store";
 
 export const MAX_PDF_BYTES = 10 * 1024 * 1024;
+
+/** DAILY_UPLOAD_CAP = how many NEW leases may be uploaded per day by everyone together (protects the LLM budget). Unset, empty or not a positive whole number = no cap. */
+export const dailyUploadCap = (): number | null => {
+  const n = Number(process.env.DAILY_UPLOAD_CAP);
+  return Number.isInteger(n) && n > 0 ? n : null;
+};
 
 type UploadedPdf = { buffer: Buffer; originalname: string };
 type DocRow = typeof leaseDocuments.$inferSelect;
@@ -70,6 +76,9 @@ export class ComplianceService {
     const existing = await this.findByHash(user.sub, contentHash);
     if (existing) return { doc: toDocDto(existing), created: false };
 
+    // Before the agents service: indexing is where the embedding spend starts. A file this user already has returned above and never counts.
+    await this.assertUnderDailyCap();
+
     const filename = cleanFilename(file.originalname);
     const indexed = await this.agents.index(bytes, filename);
 
@@ -89,6 +98,14 @@ export class ComplianceService {
       await this.dropObject(s3Key);
       throw err;
     }
+  }
+
+  /** The day is the UTC day (resets at 00:00 UTC). Two uploads arriving at the same instant can overshoot the cap by one or two; fine for a cost guard. */
+  private async assertUnderDailyCap(): Promise<void> {
+    const cap = dailyUploadCap();
+    if (cap === null) return;
+    const [row] = await db.select({ n: sql<number>`count(*)::int` }).from(leaseDocuments).where(sql`${leaseDocuments.createdAt} >= date_trunc('day', now() at time zone 'UTC') at time zone 'UTC'`);
+    if ((row?.n ?? 0) >= cap) throw new HttpException(`Today's upload limit (${cap} leases for everyone) has been reached. Try again tomorrow; the day resets at 00:00 UTC.`, HttpStatus.TOO_MANY_REQUESTS);
   }
 
   /** Only the owner runs a check (it costs money and is the owner's). */

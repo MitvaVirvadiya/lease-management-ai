@@ -1,12 +1,15 @@
+# Shared by apps/agents, apps/api and apps/web Dockerfiles (build context is the repo root).
 **/node_modules
 **/dist
+**/.next
+**/coverage
 .git
 .env
 .env.*
 !.env.example
+docs
+deploy
 apps/agents/evals/leases
-apps/web/*
-!apps/web/package.json
 apps/api/uploads
-**/.next
-**/*.log
+apps/web/e2e/shots
+apps/web/styled-system

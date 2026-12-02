@@ -1,6 +1,8 @@
 # M5: put the compliance app on AWS (simple version: one EC2 server)
 
-**Status 2026-12-02: PAUSED on purpose. Nothing is built and nothing exists on AWS.** The owner will decide and do this around **2026-12-20/21**, the week before the interview. Until then, no Dockerfiles, no CI, no AWS account work. This file is the plan to pick up then.
+**Status 2026-12-02 (evening): M5 is IN PROGRESS.** Built and tested on a laptop: `apps/api/Dockerfile`, `apps/web/Dockerfile`, `deploy/` (production Compose with Caddy, `Caddyfile`, `deploy.sh`, `.env.example`), `.github/workflows/ci.yml` and `deploy.yml`, `db:seed-users`, and the daily upload cap. **Nothing exists on AWS yet.** The AWS and GitHub steps are for the owner to do, step by step, with **`docs/aws-beginner-guide.md`** (console and CLI side by side). The interview is on or before 2026-12-20, so the deploy must happen before then; only the **LLM replacement** waits until about 20-21 December (Mercury shuts down 2026-12-28 and is enough for the interview).
+
+Owner decisions of 2026-12-02: one EC2 server, no ALB/Fargate/RDS; database = **Neon** (free, pgvector supported) with a Postgres container as the fallback; domain on **Cloudflare**; sign-up closed (empty `INVITE_CODE`), accounts created by `db:seed-admin` and `db:seed-users`; at most **5 new lease uploads a day for everyone** (`DAILY_UPLOAD_CAP=5`); about $130 of AWS credit; no CI/CD decided before, now written but not yet run on GitHub.
 
 This repo is public: no account IDs, keys, domain names or personal data in this file or in any M5 file.
 
@@ -15,7 +17,7 @@ Browser --HTTPS--> [ EC2 server ]
                     Caddy (HTTPS, port 80/443, the only open ports)
                       -> web   (Next.js)  -> api (NestJS) -> agents (Fastify)
                                                |                  |
-                                               +------ db (Postgres + pgvector, a Docker container, data on the server's disk)
+                                               +------ Neon (managed Postgres + pgvector, outside AWS; or a db container on the server)
                     PDFs: one private S3 bucket, reached with the server's IAM role (no keys on the server)
 ```
 
@@ -58,6 +60,8 @@ Not verified: that EC2 is allowed on your account plan (Free or Paid). Check Bil
 
 ## 4. The day (about half a day, in this order, each step has a check)
 
+The detailed version of these steps, with every console screen and CLI command, is `docs/aws-beginner-guide.md`; the list below is the outline.
+
 1. **Account safety (once).** MFA on the root user, a Budgets alert at a low amount, work as an IAM or SSO user, not root. *Check:* a test budget email arrives.
 2. **S3 bucket.** Private, Block Public Access on, default encryption on. *Check:* the bucket page shows "Bucket and objects not public".
 3. **IAM role for the server.** Allow only read, write and delete on this one bucket. *Check:* the policy names exactly one bucket.
@@ -75,12 +79,12 @@ What I will write when you say go (not before): `Dockerfile`s for api and web, a
 
 | # | Decision | Notes |
 |---|---|---|
-| 1 | **Interview date** | Mercury shuts down **2026-12-28**. If the interview is on or before that day, Mercury is enough and no new LLM is needed for it. After that day every check fails until a replacement is set (only `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY` change, then rerun the evals). |
+| 1 | **LLM after Mercury** (decide ~2026-12-20/21) | The interview is on or before 2026-12-20, so Mercury is enough for it. Mercury shuts down **2026-12-28**; after that every check fails until a replacement is set (only `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY` change, then rerun the evals). |
 | 2 | Server size | `t4g.small` or `t4g.medium`, after `docker stats` |
 | 3 | Subdomain name and where DNS lives | Route 53 or your current DNS |
-| 4 | Database: container (default) or Neon | Neon would remove the backup chore |
+| 4 | Database | **Neon** (decided); container is the fallback |
 | 5 | Region | us-east-1 default |
-| 6 | CI | Not now. The deploy is `git pull` and `docker compose up -d --build` on the server. A GitHub Actions pipeline can come later. |
+| 6 | CI/CD | Written (`ci.yml`, `deploy.yml`), manual trigger first; see the guide, part 7 |
 | 7 | R4 rule wording | Does "one month's notice" meet the 30-day rule? Eval V09 fails on it in 2 of 2 runs |
 
 ## 6. Risks and honest limits

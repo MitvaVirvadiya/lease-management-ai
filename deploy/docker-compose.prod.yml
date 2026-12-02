@@ -1,0 +1,60 @@
+# One-server deployment (EC2): every service in one file.  Run from this folder:
+#   docker compose -f docker-compose.prod.yml pull          # get the images built by CI
+#   docker compose -f docker-compose.prod.yml up -d         # start / update
+# Local test (builds from source instead of pulling):  docker compose -f docker-compose.prod.yml --profile localdb --profile locals3 up -d --build
+# Variables come from ./.env (never in Git; see .env.example for the names).
+name: lease-os
+
+services:
+  caddy: # the only service that is open to the internet: HTTPS in front of web
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-:80} # your domain on the server (Caddy then gets a certificate); ":80" = plain HTTP for a local test
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data # the certificate lives here: keep this volume
+    depends_on: [web]
+
+  web:
+    image: ghcr.io/mitvavirvadiya/lease-os-web:${TAG:-latest}
+    build: { context: .., dockerfile: apps/web/Dockerfile }
+    restart: unless-stopped
+    environment:
+      API_URL: http://api:4005 # server-side only; the browser never sees it
+    depends_on: [api]
+
+  api:
+    image: ghcr.io/mitvavirvadiya/lease-os-api:${TAG:-latest}
+    build: { context: .., dockerfile: apps/api/Dockerfile }
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      AGENTS_URL: http://agents:8080
+    depends_on: [agents]
+
+  agents:
+    image: ghcr.io/mitvavirvadiya/lease-os-agents:${TAG:-latest}
+    build: { context: .., dockerfile: apps/agents/Dockerfile }
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      PORT: "8080"
+
+  db: # only for a server that keeps Postgres in a container (instead of Neon); also used for the local test
+    profiles: [localdb]
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    environment: { POSTGRES_USER: postgres, POSTGRES_PASSWORD: postgres, POSTGRES_DB: lease_os }
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U postgres -d lease_os"], interval: 5s, retries: 10 }
+
+  s3: # local test only: a fake S3. On AWS the real bucket is used through the server's IAM role.
+    profiles: [locals3]
+    image: adobe/s3mock
+    environment: { COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS: lease-pdfs }
+
+volumes:
+  caddy_data:
+  pgdata:

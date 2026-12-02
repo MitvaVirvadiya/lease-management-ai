@@ -127,6 +127,30 @@ describe.skipIf(!up)("compliance over HTTP (needs Postgres + local s3)", () => {
     expect(Object.keys(r.json)).not.toContain("s3Key"); // internals stay internal
   });
 
+  it("daily upload cap (DAILY_UPLOAD_CAP): everyone shares it, a repeat of a file you already have does not count, and a refused upload spends nothing", async () => {
+    process.env.DAILY_UPLOAD_CAP = "2";
+    try {
+      expect((await upload("alice", pdf("cap one"))).status).toBe(201);
+      expect((await upload("bob", pdf("cap two"))).status).toBe(201); // a different user: the cap is for all users together
+      const spent = seen.index.length;
+      const again = await upload("alice", pdf("cap one")); // same file again: already stored, no AI cost, must still work at the cap
+      expect(again.status).toBe(200);
+      const refused = await upload("alice", pdf("cap three"));
+      expect(refused.status).toBe(429);
+      expect(refused.json.message).toMatch(/limit \(2 leases/);
+      expect(seen.index.length).toBe(spent); // the agents service (embedding cost) was never called
+      expect(await docCount()).toBe(2);
+      expect(await s3Keys()).toHaveLength(2); // nothing stored for the refused file
+      await client`update lease_documents set created_at = now() - interval '2 days'`; // yesterday's uploads do not count today
+      expect((await upload("alice", pdf("cap four"))).status).toBe(201);
+      delete process.env.DAILY_UPLOAD_CAP; // no cap configured = no limit
+      expect((await upload("alice", pdf("cap five"))).status).toBe(201);
+      expect((await upload("alice", pdf("cap six"))).status).toBe(201);
+    } finally {
+      delete process.env.DAILY_UPLOAD_CAP;
+    }
+  });
+
   it("rejects: no token, no file, wrong field name, not a PDF (even with a PDF content type), and files over 10 MB", async () => {
     expect((await call("POST", "/compliance/documents", { file: { bytes: pdf("x") } })).status).toBe(401);
     expect((await call("POST", "/compliance/documents", { token: tok.alice })).status).toBe(400);

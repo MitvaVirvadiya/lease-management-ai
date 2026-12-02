@@ -1,0 +1,15 @@
+# Caddy = the reverse proxy: it receives HTTPS from the internet and forwards plain HTTP to the web container.
+# With a real domain in SITE_ADDRESS, Caddy fetches and renews a free Let's Encrypt certificate by itself.
+{$SITE_ADDRESS::80} {
+	encode gzip
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options SAMEORIGIN # SAMEORIGIN, not DENY: the result page shows the lease PDF in a same-origin frame
+		Referrer-Policy strict-origin-when-cross-origin
+	}
+	reverse_proxy web:3015 {
+		transport http {
+			response_header_timeout 130s # a lease check can take ~100 s
+		}
+	}
+}

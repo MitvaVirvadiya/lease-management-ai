@@ -36,11 +36,12 @@ page.on("pageerror", (e) => consoleErrors.push("pageerror: " + e.message));
 await page.goto(WEB + "/compliance");
 check("unauthenticated /compliance redirects to /login with ?next", page.url().includes("/login?next=%2Fcompliance"), page.url());
 
-// 2. register a normal user through the UI
+// 2. register a normal user through the UI (set INVITE_CODE in the environment if the server requires an invite code)
 const email = `e2e-user-${Date.now()}@test.invalid`;
 await page.goto(WEB + "/register");
 await page.getByLabel("Email").fill(email);
 await page.getByLabel("Password").fill("ui-user-pass-123");
+if (process.env.INVITE_CODE) await page.getByLabel("Invite code").fill(process.env.INVITE_CODE); // needed when the server runs in production mode
 await page.getByRole("button", { name: "Create account" }).click();
 await page.waitForURL("**/compliance", { timeout: 20000 });
 check("register -> lands on /compliance", true);
