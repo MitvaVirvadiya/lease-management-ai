@@ -1,6 +1,8 @@
 import "reflect-metadata";
 import type { INestApplication } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
+import type { NestExpressApplication } from "@nestjs/platform-express";
+import { configureProxyTrust } from "../../common/proxy";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
 import { resolve } from "path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -18,10 +20,11 @@ try {
 const strong = "a-long-enough-password";
 const fresh = "brand-new-password-1";
 let app: INestApplication;
+let fakeIp = 0; // every request pretends to come from a different client, so the login/register rate limit (per IP) does not trip over this file's many sign-ups
 let base = "";
 
 const call = async (method: string, path: string, opts: { body?: unknown; token?: string } = {}) => {
-  const res = await fetch(base + path, { method, headers: { "Content-Type": "application/json", ...(opts.token ? { Authorization: `Bearer ${opts.token}` } : {}) }, body: opts.body === undefined ? undefined : JSON.stringify(opts.body) });
+  const res = await fetch(base + path, { method, headers: { "Content-Type": "application/json", "X-Forwarded-For": `10.1.${Math.floor(++fakeIp / 250)}.${fakeIp % 250}`, ...(opts.token ? { Authorization: `Bearer ${opts.token}` } : {}) }, body: opts.body === undefined ? undefined : JSON.stringify(opts.body) });
   return { status: res.status, body: (await res.json().catch(() => null)) as Record<string, any> | null };
 };
 const register = async (email: string) => (await call("POST", "/auth/register", { body: { email, password: strong, inviteCode: "let-me-in" } })).body as { token: string; user: { id: string } };
@@ -36,7 +39,9 @@ describe.skipIf(!up)("password change and one-time reset (needs Postgres)", () =
     await migrate(db, { migrationsFolder: resolve(__dirname, "../../../drizzle") });
     await client`delete from users where email like '%@pwreset.invalid'`;
     const { AppModule } = await import("../../app.module");
-    app = await NestFactory.create(AppModule, { logger: false });
+    const nest = await NestFactory.create<NestExpressApplication>(AppModule, { logger: false });
+    configureProxyTrust(nest);
+    app = nest;
     await app.listen(0);
     base = (await app.getUrl()).replace("[::1]", "localhost");
     const a = await register("admin@pwreset.invalid");
