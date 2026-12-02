@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { css } from "styled-system/css";
+import { DeleteButton } from "@/components/compliance/DeleteButton";
 import { CheckPanel } from "@/components/compliance/CheckPanel";
 import { ResultView } from "@/components/compliance/ResultView";
 import { DecisionBadge, eyebrow, kb, linkStyle, muted, pageTitle, panel, when } from "@/components/compliance/labels";
@@ -42,6 +43,8 @@ export default async function LeasePage({ params, searchParams }: { params: Prom
       </header>
 
       {doc.isOwner && <CheckPanel id={doc.id} hasChecks={doc.checks.length > 0} failedBefore={q.retry === "1" && doc.checks.length === 0} />}
+
+      {doc.isOwner && <DeleteButton id={doc.id} filename={doc.filename} redirectTo="/compliance" />}
 
       {shown ? <ResultView check={shown} /> : <p className={muted}>{doc.isOwner ? "This lease has not been checked yet." : "This lease has not been checked yet by its owner."}</p>}
 

@@ -63,3 +63,12 @@ export async function saveCheckRun(run: { documentId: string; decision: string; 
   const { rows } = await getPool().query<{ id: string }>(`insert into rag.check_runs (document_id, decision, score, rules, results, reasons, duration_ms) values ($1, $2, $3, $4, $5, $6, $7) returning id`, [run.documentId, run.decision, run.score, JSON.stringify(run.rules), JSON.stringify(run.results), JSON.stringify(run.reasons), run.durationMs ?? null]);
   return Number(rows[0]!.id);
 }
+
+/**
+ * Remove a document and everything indexed from it. rag.chunks and rag.check_runs go with it (ON DELETE CASCADE).
+ * Idempotent: a document that is already gone is not an error (returns false), so the caller can safely retry.
+ */
+export async function deleteDocument(documentId: string): Promise<boolean> {
+  const { rowCount } = await getPool().query(`delete from rag.documents where id = $1`, [documentId]);
+  return (rowCount ?? 0) > 0;
+}

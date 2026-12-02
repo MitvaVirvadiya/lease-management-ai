@@ -6,7 +6,7 @@ import type { Session } from "../auth/token";
 import { db } from "../db/client";
 import { complianceChecks, leaseDocuments, users, type CheckReport } from "../db/schema";
 import { RulesService } from "../rules/rules.service";
-import { AGENTS_CLIENT, type AgentsClient } from "./agents.client";
+import { AGENTS_CLIENT, UpstreamUnavailableException, type AgentsClient } from "./agents.client";
 import { FILE_STORE, type FileStore } from "./file-store";
 
 export const MAX_PDF_BYTES = 10 * 1024 * 1024;
@@ -160,6 +160,36 @@ export class ComplianceService {
     }
     const encoded = encodeURIComponent(doc.filename);
     return new StreamableFile(file.stream, { type: "application/pdf", disposition: `inline; filename="lease.pdf"; filename*=UTF-8''${encoded}`, length: file.size });
+  }
+
+  /**
+   * Delete my document. Order is deliberate: the external copies go first, the database row LAST.
+   *  1. S3 object (S3 DeleteObject succeeds for a key that is already gone, so a retry is safe),
+   *  2. the agents' chunks and embeddings (skipped while another row still uses the same indexed copy, see below; the agents delete is idempotent too),
+   *  3. the database row (compliance_checks go with it, ON DELETE CASCADE).
+   * If step 1 or 2 fails we answer 502 and KEEP the row: the user still sees the document, knows it is not gone, and can press Delete again.
+   * The cost of that order: after a failure at step 2 the PDF is already gone from S3 while the row remains (the PDF link then says "no longer available"); retry finishes the job.
+   * The agents service dedupes by file hash across users, so two users who uploaded the same file share ONE indexed copy. We only delete it when no other row points at it.
+   */
+  async remove(user: Session, id: string): Promise<void> {
+    const doc = await this.loadVisible(user, id, { ownerOnly: true });
+    try {
+      await this.store.delete(doc.s3Key);
+    } catch (err) {
+      this.log.error(`delete ${doc.id}: S3 delete failed: ${err instanceof Error ? err.message : err}`);
+      throw new BadGatewayException("The file could not be deleted right now. Nothing was removed from your list; try again.");
+    }
+    const [others] = await db.select({ n: sql<number>`count(*)::int` }).from(leaseDocuments).where(sql`${leaseDocuments.agentDocumentId} = ${doc.agentDocumentId} and ${leaseDocuments.id} <> ${doc.id}`);
+    if (!others || others.n === 0) {
+      try {
+        await this.agents.remove(doc.agentDocumentId);
+      } catch (err) {
+        this.log.error(`delete ${doc.id}: agents delete failed: ${err instanceof Error ? err.message : err}`);
+        if (err instanceof UpstreamUnavailableException) throw err;
+        throw new BadGatewayException("The analysis copy could not be deleted right now. The lease is still listed; try again.");
+      }
+    }
+    await db.delete(leaseDocuments).where(eq(leaseDocuments.id, doc.id));
   }
 
   /** One list for both screens: a user's own documents, or (no ownerId) everyone's with the owner's email. Latest check only. */

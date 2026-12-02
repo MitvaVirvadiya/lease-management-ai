@@ -11,10 +11,11 @@ import { PdfProcessingError } from "./ingest/pdfErrors.js";
 import { initTracing } from "./observability/langfuse.js";
 import { getStats } from "./monitoring/stats.js";
 import { indexDocument } from "./pipeline/indexDocument.js";
+import { deleteDocument } from "./store/store.js";
 
-export type Deps = { index: (pdf: Buffer, filename?: string) => Promise<{ documentId: string; chunkCount: number; alreadyExisted: boolean }>; check: (documentId: string, rules?: z.infer<typeof RuleSchema>[]) => Promise<CheckReport>; ping: () => Promise<unknown>; stats: (days: number) => ReturnType<typeof getStats> };
+export type Deps = { index: (pdf: Buffer, filename?: string) => Promise<{ documentId: string; chunkCount: number; alreadyExisted: boolean }>; check: (documentId: string, rules?: z.infer<typeof RuleSchema>[]) => Promise<CheckReport>; ping: () => Promise<unknown>; stats: (days: number) => ReturnType<typeof getStats>; remove: (documentId: string) => Promise<boolean> };
 
-const realDeps: Deps = { index: (pdf, filename) => indexDocument(pdf, { filename }), check: (documentId, rules) => runCheck(documentId, { rules }), ping: () => getPool().query("select 1"), stats: (days) => getStats(days) };
+const realDeps: Deps = { index: (pdf, filename) => indexDocument(pdf, { filename }), check: (documentId, rules) => runCheck(documentId, { rules }), ping: () => getPool().query("select 1"), stats: (days) => getStats(days), remove: (documentId) => deleteDocument(documentId) };
 
 const safeEqual = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
@@ -64,6 +65,12 @@ export function buildServer(deps: Deps = realDeps, opts: { apiKey?: string } = {
     const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
     const body = z.object({ rules: z.array(RuleSchema).min(1).optional() }).parse(req.body ?? {});
     return deps.check(id, body.rules);
+  });
+
+  // Delete the indexed copy (chunks, embeddings, past check runs). Idempotent: an unknown or already-deleted id is 200 { deleted: false }, so the API can retry safely.
+  app.delete("/documents/:id", async (req) => {
+    const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
+    return { deleted: await deps.remove(id) };
   });
 
   return app;
