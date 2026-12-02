@@ -223,7 +223,7 @@ cat > gh-trust.json <<'EOF'
     "Action": "sts:AssumeRoleWithWebIdentity",
     "Condition": {
       "StringEquals": { "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
-                        "token.actions.githubusercontent.com:sub": "repo:MitvaVirvadiya/lease-management-ai:ref:refs/heads/main" } } }] }
+                        "token.actions.githubusercontent.com:sub": "repo:MitvaVirvadiya@115395431/lease-management-ai@1336098507:ref:refs/heads/main" } } }] }
 EOF
 cat > gh-policy.json <<'EOF'
 { "Version": "2012-10-17",
@@ -235,6 +235,7 @@ EOF
 aws iam create-role --role-name lease-os-github --assume-role-policy-document file://gh-trust.json
 aws iam put-role-policy --role-name lease-os-github --policy-name deploy --policy-document file://gh-policy.json
 ```
+   - **The `sub` line must match GitHub's token exactly.** Newer repositories use an *immutable subject claim*: GitHub puts the numeric owner and repository IDs into the name (`repo:OWNER@OWNERID/REPO@REPOID:ref:refs/heads/BRANCH`), so the plain `repo:OWNER/REPO:...` form is refused with "Not authorized to perform sts:AssumeRoleWithWebIdentity". Find your value with `gh api repos/OWNER/REPO/actions/oidc/customization/sub` (the `sub_claim_prefix` field), then add `:ref:refs/heads/main`. The line above is the value for this repository (found when the first deploy was refused; AWS CloudTrail shows the rejected subject under the event `AssumeRoleWithWebIdentity`, field `userName`).
    - **Which branch deploys is your decision.** The trust line above only lets the `main` branch of the repo assume the role. Today the compliance work lives on `claude/agents-app`, and `main` of the lease repo does not have it. Either merge it into `main` first (your call; rules for this repo say never push to `main` without being asked), or change `refs/heads/main` to `refs/heads/claude/agents-app` while testing, then back.
 2. **GitHub side:** repo > Settings > Secrets and variables > Actions > **Variables** > New repository variable (these are not secret): `AWS_ROLE_ARN` (the ARN of `lease-os-github`), `AWS_REGION` (`us-east-1`), `EC2_INSTANCE_ID` (`i-...`). **Create these three now. Do NOT create `DEPLOY_ENABLED` yet:** it is the on/off switch of the deploy job (the job runs only when the variable exists and equals `true`; without it the job is shown as skipped, not failed). You add it in step 5b below, after the server has had its first manual deploy. Settings > Actions > General > Workflow permissions: leave "Read repository contents" (the workflow asks for the extra permissions it needs).
 3. **First run, by hand:** Actions tab > deploy > Run workflow. The `images` job builds three ARM images and pushes them to ghcr.io (first run: 10 to 20 minutes; later runs are faster thanks to the build cache). Make the three packages **public** (see 1.1). If the `ubuntu-24.04-arm` runner is not offered for your account, change the `runs-on` line to `ubuntu-latest` and add the QEMU step: slower, same result.
@@ -256,19 +257,13 @@ SEED_USERS_JSON='[{"email":"user1@example.com","password":"..."},{"email":"user2
 ```
    These are **not** run on every deploy on purpose: re-running resets those passwords.
 5b. **Switch the deploy job on (only after steps 3, 4 and 5 worked: images built and public, the site loads from a manual `./deploy.sh`, accounts created).** Repo > Settings > Secrets and variables > Actions > Variables > New repository variable: name `DEPLOY_ENABLED`, value `true` (lowercase, a Variable, not a Secret). Then run the **deploy** workflow again from the Actions tab (Branch: `main`): the `deploy` job should now run and finish green. If you switch it on earlier, the job fails because the repo is not on the server yet. To turn it off again, set the value to `false` or delete the variable.
-6. **Switch on deploy-on-push:** in `.github/workflows/deploy.yml` replace
-```yaml
-on:
-  workflow_dispatch:
-```
-   with
-```yaml
-on:
-  push:
-    branches: [main]
-  workflow_dispatch:
-```
-   From then on a push to `main` runs CI and the deploy. To block a bad push from deploying, make the `ci` check **required** in the branch protection rules (repo > Settings > Branches); CI and deploy are separate workflows, so as written deploy does **not** wait for CI. Tell me when you want that wired (a `workflow_run` trigger or merging both into one file).
+6. **Deploy on every push (already written in `deploy.yml`; it becomes active when this file is on `main`).** What it does: every push to `main` runs, in this order and each step only if the one before passed: **ci** (API, web and agents tests, types, production web build) -> **images** (three ARM images pushed to ghcr.io with the commit id as tag, and `latest` moved) -> **deploy** (GitHub assumes the AWS role and runs `deploy.sh` on the server through SSM). If any test fails, nothing after it runs, so a broken push cannot reach the server. Details you should know:
+   - Pushes that only change files under `docs/` or `*.md` do not trigger it (no point rebuilding for a text change).
+   - The deploy job runs only on `main` and only while the variable `DEPLOY_ENABLED` is `true`. From any other branch (Actions > deploy > Run workflow > pick the branch) you get the tests and the images, tagged with the commit id but **never** `latest`, and no deploy: a safe way to try a change. To stop all automatic deploys, set `DEPLOY_ENABLED` to `false`.
+   - Two pushes in quick succession: the second waits for the first to finish (it is queued, not cancelled).
+   - `ci.yml` no longer starts by itself on a push to `main` (it runs inside deploy.yml); it still runs on every pull request.
+   - A failed deploy leaves the old containers running (compose only replaces a container after its new image is pulled). Roll back with step 7.
+   - Not covered by the gate: the browser smoke test (`npm run e2e -w @lease-os/web`) and the paid evals; run those by hand before important releases.
 7. **Roll back:** `deploy.sh` always starts what is tagged `latest`. To go back to an older build, on the server: `cd /opt/lease-os/deploy && TAG=<commit-sha> docker compose -f docker-compose.prod.yml up -d` (the images are tagged with every commit id). Database migrations do not roll back; we have none that destroy data so far.
 
 **Daily cap:** `DAILY_UPLOAD_CAP=5` means at most 5 new lease uploads per day for everybody together (UTC day). Uploading a file you already have does not count and costs nothing. The 6th upload gets an HTTP 429 with an explanation. Re-running a check on an existing document is not capped (known gap). A user who burns the 5 locks everyone else out for the day: fine for a demo, change it if you hand out more accounts.

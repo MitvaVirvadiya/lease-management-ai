@@ -1,11 +1,11 @@
 name: ci
 
 # CI = Continuous Integration: on every pull request and every push to main, GitHub starts a fresh Linux machine,
-# installs the project and runs the checks. A red check means "do not merge". The agents have their own file (agents.yml).
+# installs the project and runs the checks. A red check means "do not merge" (or "do not deploy": deploy.yml calls this file first).
+# On a push to main it runs inside deploy.yml, not on its own, so it does not run twice.
 on:
-  push:
-    branches: [main]
   pull_request:
+  workflow_call: # deploy.yml calls this file as its first job, so a push to main is tested BEFORE it can be deployed
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -42,3 +42,25 @@ jobs:
       - run: npm test -w @lease-os/api # includes the access-control (IDOR) tests and the daily upload cap
       - run: npm test -w @lease-os/web
       - run: npm run build -w @lease-os/web # catches build errors that `next dev` hides
+
+  agents: # same checks as agents.yml, repeated here so the deploy gate covers all three apps
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: lease_os
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres -d lease_os"
+          --health-interval 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/lease_os
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run typecheck -w @lease-os/agents
+      - run: npm run test -w @lease-os/agents # fake embedder and fake LLM: no API keys, no cost
