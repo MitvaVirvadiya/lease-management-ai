@@ -1,9 +1,7 @@
 name: agents
 
 on:
-  push:
-    branches: [main]
-    paths: ["apps/agents/**", "package.json", "package-lock.json", ".github/workflows/agents.yml"]
+  # no push trigger: a push to main is tested by deploy.yml, which calls ci.yml (that already runs the agents tests)
   pull_request:
     paths: ["apps/agents/**", "package.json", "package-lock.json", ".github/workflows/agents.yml"]
 
