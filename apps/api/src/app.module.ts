@@ -2,6 +2,7 @@ import { Module } from "@nestjs/common";
 import { APP_FILTER, APP_GUARD } from "@nestjs/core";
 import { AuthController } from "./auth/auth.controller";
 import { AuthService } from "./auth/auth.service";
+import { RateLimitService } from "./auth/rate-limit";
 import { AuthGuard, RolesGuard } from "./auth/guards";
 import { AGENTS_CLIENT, HttpAgentsClient } from "./compliance/agents.client";
 import { AdminComplianceController, ComplianceController, UpstreamUnavailableFilter } from "./compliance/compliance.controller";
@@ -22,6 +23,7 @@ import { RulesService } from "./rules/rules.service";
     ExtractService,
     ChatService,
     AuthService,
+    RateLimitService,
     RulesService,
     ComplianceService,
     // both are built from env at startup: a missing S3_BUCKET stops the API at boot instead of failing on the first upload
