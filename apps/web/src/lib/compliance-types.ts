@@ -10,6 +10,8 @@ export type DocSummary = {
   owner?: { id: string; email: string }; // only in the admin list
   latestCheck: { id: string; decision: Decision; score: number; createdAt: string } | null;
 };
+/** Today's uploads against the daily cap (the cap is shared by all users). cap and remaining are null when no cap is configured. */
+export type Quota = { cap: number | null; used: number; remaining: number | null; resetsAt: string };
 export type DocList = { items: DocSummary[]; total: number; limit: number; offset: number };
 
 export type RuleSnapshot = { id: string; title: string; question: string; requirement: string; severity: Severity; failAction?: string; notFoundAction?: string };

@@ -53,6 +53,15 @@ const sess = cookies.find((c) => c.name === "lease_session");
 check("session cookie is httpOnly + SameSite=Lax", !!sess && sess.httpOnly && sess.sameSite === "Lax");
 check("token is not readable from page JavaScript", !(await page.evaluate(() => document.cookie)).includes("lease_session"));
 await page.screenshot({ path: path.join(SHOTS, "1-compliance-empty.png") });
+// the daily-upload counter ("N of 5 uploads used today"); only checked when the server has a DAILY_UPLOAD_CAP (run with EXPECT_QUOTA=1)
+const quotaUsed = async () => {
+  const t = await page.getByTestId("upload-quota").innerText({ timeout: 10000 });
+  const m = /^(\d+) of (\d+) uploads used today/.exec(t) ?? /^Daily limit reached: (\d+) of (\d+)/.exec(t);
+  return { text: t, used: m ? Number(m[1]) : NaN };
+};
+const quotaBefore = process.env.EXPECT_QUOTA ? await quotaUsed() : null;
+if (quotaBefore) check("upload page shows the daily counter", Number.isFinite(quotaBefore.used), quotaBefore.text);
+await page.screenshot({ path: path.join(SHOTS, "1b-compliance-counter.png"), clip: { x: 0, y: 0, width: 1280, height: 700 } });
 
 // 3. upload + automatic check
 await page.setInputFiles('input[type="file"]', LEASE);
@@ -66,6 +75,13 @@ check("one card per active rule (8 with the default rulebook)", ruleItems >= 1, 
 check("a lease quote is shown with its page", (await page.locator("blockquote").count()) > 0 && /page \d+/.test(body));
 check("shows the 'not legal advice' note", /not legal advice/i.test(body));
 await page.screenshot({ path: path.join(SHOTS, "2-result.png"), fullPage: true });
+if (quotaBefore) {
+  await page.goto(WEB + "/compliance");
+  const after = await quotaUsed();
+  check("the counter went up by one after the upload", after.used === quotaBefore.used + 1, `${quotaBefore.used} -> ${after.used}`);
+  await page.screenshot({ path: path.join(SHOTS, "2b-counter-after.png"), clip: { x: 0, y: 0, width: 1280, height: 700 } });
+  await page.goto(leaseUrl);
+}
 
 // 4. PDF opens (through the proxy, with the cookie) and is byte-identical
 const pdfHref = await page.getByRole("link", { name: "Open the PDF" }).getAttribute("href");

@@ -2,7 +2,7 @@ import { css } from "styled-system/css";
 import { DocumentTable, Pager } from "@/components/compliance/DocumentTable";
 import { UploadBox } from "@/components/compliance/UploadBox";
 import { eyebrow, muted, pageTitle, panel, SeverityTag } from "@/components/compliance/labels";
-import type { DocList, UserRule } from "@/lib/compliance-types";
+import type { DocList, Quota, UserRule } from "@/lib/compliance-types";
 import { serverApi } from "@/lib/server-api";
 
 export const metadata = { title: "My leases · Lease OS" };
@@ -10,7 +10,7 @@ const PAGE = 20;
 
 export default async function CompliancePage({ searchParams }: { searchParams: Promise<{ offset?: string }> }) {
   const offset = Math.max(0, Number((await searchParams).offset) || 0);
-  const [list, rules] = await Promise.all([serverApi<DocList>(`/compliance/documents?limit=${PAGE}&offset=${offset}`), serverApi<UserRule[]>("/rules")]);
+  const [list, rules, quota] = await Promise.all([serverApi<DocList>(`/compliance/documents?limit=${PAGE}&offset=${offset}`), serverApi<UserRule[]>("/rules"), serverApi<Quota>("/compliance/quota").catch(() => null)]); // the counter is a convenience: if it cannot be loaded the page still works
 
   return (
     <div className={css({ maxW: "980px", mx: "auto", display: "grid", gap: "28px" })}>
@@ -22,7 +22,7 @@ export default async function CompliancePage({ searchParams }: { searchParams: P
         </p>
       </header>
 
-      <UploadBox />
+      <UploadBox quota={quota} />
 
       <section aria-labelledby="mine-h">
         <h2 id="mine-h" className={css({ fontFamily: "clause", fontSize: "22px", mb: "12px" })}>
