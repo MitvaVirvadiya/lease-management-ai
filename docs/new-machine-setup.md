@@ -6,6 +6,15 @@ Written 2026-12-01 when the work moved from the old Windows machine to a new one
 - **Git**, **Node 22 or newer** (the Langfuse SDK needs it), **npm** (this repo uses npm workspaces, not pnpm or yarn), **Docker** (Postgres with pgvector and a local S3 look-alike), the **GitHub CLI** (`gh`, logged in).
 - Optional: Chromium for the browser smoke test (`npx playwright install chromium`).
 
+## Set your Git identity first (so GitHub credits your commits)
+A new machine has no Git identity. Git then invents one from the computer's name, and GitHub cannot link that address to your account, so the commits do not count on your profile. Set it once, before the first commit (use your own GitHub numeric id and login; both are on `https://api.github.com/users/<login>`):
+```bash
+git config --global user.name  "<your GitHub login>"
+git config --global user.email "<id>+<login>@users.noreply.github.com"   # GitHub's private address: always linked to your account
+git config --global --get user.email                                       # check it printed
+```
+Old commits made with another address stay unlinked unless the history is rewritten.
+
 ## Get the code
 The work branch is **`claude/agents-app`** (not `main`). Everything is pushed to `github.com/MitvaVirvadiya/lease-management-ai`.
 ```bash
