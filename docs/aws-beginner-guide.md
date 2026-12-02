@@ -223,7 +223,7 @@ cat > gh-trust.json <<'EOF'
     "Action": "sts:AssumeRoleWithWebIdentity",
     "Condition": {
       "StringEquals": { "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
-                        "token.actions.githubusercontent.com:sub": "repo:MitvaVirvadiya/lease-management-ai:ref:refs/heads/main" } } }] }
+                        "token.actions.githubusercontent.com:sub": "repo:MitvaVirvadiya@115395431/lease-management-ai@1336098507:ref:refs/heads/main" } } }] }
 EOF
 cat > gh-policy.json <<'EOF'
 { "Version": "2012-10-17",
@@ -235,6 +235,7 @@ EOF
 aws iam create-role --role-name lease-os-github --assume-role-policy-document file://gh-trust.json
 aws iam put-role-policy --role-name lease-os-github --policy-name deploy --policy-document file://gh-policy.json
 ```
+   - **The `sub` line must match GitHub's token exactly.** Newer repositories use an *immutable subject claim*: GitHub puts the numeric owner and repository IDs into the name (`repo:OWNER@OWNERID/REPO@REPOID:ref:refs/heads/BRANCH`), so the plain `repo:OWNER/REPO:...` form is refused with "Not authorized to perform sts:AssumeRoleWithWebIdentity". Find your value with `gh api repos/OWNER/REPO/actions/oidc/customization/sub` (the `sub_claim_prefix` field), then add `:ref:refs/heads/main`. The line above is the value for this repository (found when the first deploy was refused; AWS CloudTrail shows the rejected subject under the event `AssumeRoleWithWebIdentity`, field `userName`).
    - **Which branch deploys is your decision.** The trust line above only lets the `main` branch of the repo assume the role. Today the compliance work lives on `claude/agents-app`, and `main` of the lease repo does not have it. Either merge it into `main` first (your call; rules for this repo say never push to `main` without being asked), or change `refs/heads/main` to `refs/heads/claude/agents-app` while testing, then back.
 2. **GitHub side:** repo > Settings > Secrets and variables > Actions > **Variables** > New repository variable (these are not secret): `AWS_ROLE_ARN` (the ARN of `lease-os-github`), `AWS_REGION` (`us-east-1`), `EC2_INSTANCE_ID` (`i-...`). **Create these three now. Do NOT create `DEPLOY_ENABLED` yet:** it is the on/off switch of the deploy job (the job runs only when the variable exists and equals `true`; without it the job is shown as skipped, not failed). You add it in step 5b below, after the server has had its first manual deploy. Settings > Actions > General > Workflow permissions: leave "Read repository contents" (the workflow asks for the extra permissions it needs).
 3. **First run, by hand:** Actions tab > deploy > Run workflow. The `images` job builds three ARM images and pushes them to ghcr.io (first run: 10 to 20 minutes; later runs are faster thanks to the build cache). Make the three packages **public** (see 1.1). If the `ubuntu-24.04-arm` runner is not offered for your account, change the `runs-on` line to `ubuntu-latest` and add the QEMU step: slower, same result.
