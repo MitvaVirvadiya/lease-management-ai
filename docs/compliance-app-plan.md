@@ -9,7 +9,7 @@ Status (2026-12-01, end of day): **M1 to M4 are built, tested and pushed. M5 (de
 - **Not decided yet:** the LLM provider after Mercury shuts down on 2026-12-28.
 - The agents deploy files (`Dockerfile`, `agents.yml`, `DEPLOY.md`) are GCP-specific only in the deploy layer. M5 needs an AWS version: ECR, Secrets Manager, ECS Fargate (or similar), a GitHub OIDC role with least privilege. **AWS service choices and pricing are not verified; research the current docs before M5.**
 - Progress: M1 done (commit `199cfe5`), M2 done (`973fa53`), M3 done (`ac850df`), M4 done (`6db52df`). All on branch `claude/agents-app`.
-- **Next: M5.** Read the current AWS docs and pricing first (nothing about AWS services was verified). Open decision before a useful deploy: the LLM that replaces Mercury (shuts down 2026-12-28).
+- **Next: M5.** The researched end-to-end plan is `docs/aws-deploy-plan.md` (2026-12-02). It replaces the unverified service list above: App Runner is closed to new customers, so the container service is ECS on Fargate (Express Mode or a plain service). Open decision before a useful deploy: the LLM that replaces Mercury (shuts down 2026-12-28).
 - Everything about getting started on another machine: `docs/new-machine-setup.md`.
 
 ## What the user gets
