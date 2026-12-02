@@ -257,19 +257,13 @@ SEED_USERS_JSON='[{"email":"user1@example.com","password":"..."},{"email":"user2
 ```
    These are **not** run on every deploy on purpose: re-running resets those passwords.
 5b. **Switch the deploy job on (only after steps 3, 4 and 5 worked: images built and public, the site loads from a manual `./deploy.sh`, accounts created).** Repo > Settings > Secrets and variables > Actions > Variables > New repository variable: name `DEPLOY_ENABLED`, value `true` (lowercase, a Variable, not a Secret). Then run the **deploy** workflow again from the Actions tab (Branch: `main`): the `deploy` job should now run and finish green. If you switch it on earlier, the job fails because the repo is not on the server yet. To turn it off again, set the value to `false` or delete the variable.
-6. **Switch on deploy-on-push:** in `.github/workflows/deploy.yml` replace
-```yaml
-on:
-  workflow_dispatch:
-```
-   with
-```yaml
-on:
-  push:
-    branches: [main]
-  workflow_dispatch:
-```
-   From then on a push to `main` runs CI and the deploy. To block a bad push from deploying, make the `ci` check **required** in the branch protection rules (repo > Settings > Branches); CI and deploy are separate workflows, so as written deploy does **not** wait for CI. Tell me when you want that wired (a `workflow_run` trigger or merging both into one file).
+6. **Deploy on every push (already written in `deploy.yml`; it becomes active when this file is on `main`).** What it does: every push to `main` runs, in this order and each step only if the one before passed: **ci** (API, web and agents tests, types, production web build) -> **images** (three ARM images pushed to ghcr.io with the commit id as tag, and `latest` moved) -> **deploy** (GitHub assumes the AWS role and runs `deploy.sh` on the server through SSM). If any test fails, nothing after it runs, so a broken push cannot reach the server. Details you should know:
+   - Pushes that only change files under `docs/` or `*.md` do not trigger it (no point rebuilding for a text change).
+   - The deploy job runs only on `main` and only while the variable `DEPLOY_ENABLED` is `true`. From any other branch (Actions > deploy > Run workflow > pick the branch) you get the tests and the images, tagged with the commit id but **never** `latest`, and no deploy: a safe way to try a change. To stop all automatic deploys, set `DEPLOY_ENABLED` to `false`.
+   - Two pushes in quick succession: the second waits for the first to finish (it is queued, not cancelled).
+   - `ci.yml` no longer starts by itself on a push to `main` (it runs inside deploy.yml); it still runs on every pull request.
+   - A failed deploy leaves the old containers running (compose only replaces a container after its new image is pulled). Roll back with step 7.
+   - Not covered by the gate: the browser smoke test (`npm run e2e -w @lease-os/web`) and the paid evals; run those by hand before important releases.
 7. **Roll back:** `deploy.sh` always starts what is tagged `latest`. To go back to an older build, on the server: `cd /opt/lease-os/deploy && TAG=<commit-sha> docker compose -f docker-compose.prod.yml up -d` (the images are tagged with every commit id). Database migrations do not roll back; we have none that destroy data so far.
 
 **Daily cap:** `DAILY_UPLOAD_CAP=5` means at most 5 new lease uploads per day for everybody together (UTC day). Uploading a file you already have does not count and costs nothing. The 6th upload gets an HTTP 429 with an explanation. Re-running a check on an existing document is not capped (known gap). A user who burns the 5 locks everyone else out for the day: fine for a demo, change it if you hand out more accounts.

@@ -1,10 +1,14 @@
 name: deploy
 
-# CD = Continuous Delivery/Deployment: build the Docker images, store them in a registry, then tell the server to use them.
-# NOT ACTIVE YET: it only runs when you press "Run workflow" in the GitHub Actions tab, and the deploy job stays skipped until the
-# repository variable DEPLOY_ENABLED is "true". To deploy on every push to main, replace workflow_dispatch with `push: branches: [main]`
-# (see docs/aws-beginner-guide.md, part 7). Written but NOT yet run on GitHub: expect to fix small things the first time.
+# CD = Continuous Delivery/Deployment: test, build the Docker images, store them in a registry, then tell the server to use them.
+# Runs on every push to main (except docs-only pushes) and when you press "Run workflow". Order, each step only if the previous one passed:
+#   ci (tests, types, build)  ->  images (3 ARM images to ghcr.io)  ->  deploy (AWS role through OIDC, then deploy.sh on the server through SSM)
+# The deploy job also needs the repository variable DEPLOY_ENABLED = "true" and only runs on main. From any other branch you get the
+# tests and the images (tagged with the commit id, never "latest") but no deploy: a safe way to try changes.
 on:
+  push:
+    branches: [main]
+    paths-ignore: ["docs/**", "**/*.md"] # a docs-only change does not need a 10-minute rebuild
   workflow_dispatch:
 
 concurrency:
@@ -15,7 +19,13 @@ permissions:
   contents: read
 
 jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml # the whole test gate; if it fails, nothing below runs
+    permissions:
+      contents: read
+
   images:
+    needs: ci
     # An ARM machine, because the server is ARM (t4g). Images must match the server's CPU. (If this runner label is not available
     # for your account, use ubuntu-latest plus docker/setup-qemu-action: slower, same result.)
     runs-on: ubuntu-24.04-arm
@@ -39,14 +49,14 @@ jobs:
           file: apps/${{ matrix.app }}/Dockerfile
           platforms: linux/arm64
           push: true
-          tags: |
-            ghcr.io/mitvavirvadiya/lease-os-${{ matrix.app }}:latest
+          tags: | # "latest" is what the server pulls: only main may move it
             ghcr.io/mitvavirvadiya/lease-os-${{ matrix.app }}:${{ github.sha }}
+            ${{ github.ref == 'refs/heads/main' && format('ghcr.io/mitvavirvadiya/lease-os-{0}:latest', matrix.app) || '' }}
           cache-from: type=gha,scope=${{ matrix.app }}
           cache-to: type=gha,mode=max,scope=${{ matrix.app }}
 
   deploy:
-    if: vars.DEPLOY_ENABLED == 'true'
+    if: github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED == 'true'
     needs: images
     runs-on: ubuntu-latest
     permissions:
