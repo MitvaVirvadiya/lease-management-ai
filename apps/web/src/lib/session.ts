@@ -44,3 +44,14 @@ export function sameOrigin(headers: { get(name: string): string | null }): boole
     return false;
   }
 }
+
+/**
+ * The chain in production is browser -> Caddy -> this web server -> API. The API rate-limits logins per client address, but it only sees
+ * THIS server's address unless we pass the visitor's on: without this every visitor would share one bucket and 30 logins by anyone would lock everybody out.
+ * Caddy puts the address it saw as the LAST entry of X-Forwarded-For (and does not trust what the client wrote), so we forward exactly that entry;
+ * the API then reads the last entry too (`trust proxy` = 1). Returns no header when there is none (local dev without Caddy).
+ */
+export function clientIpHeader(headers: { get(name: string): string | null }): Record<string, string> {
+  const last = headers.get("x-forwarded-for")?.split(",").pop()?.trim();
+  return last ? { "X-Forwarded-For": last } : {};
+}

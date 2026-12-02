@@ -177,7 +177,24 @@ export const users = pgTable("users", {
   passwordHash: text("password_hash").notNull(),
   role: userRole("role").notNull().default("user"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  passwordChangedAt: timestamp("password_changed_at", { withTimezone: true }), // tokens issued before this are refused by the auth guard
 });
+
+// One-time password-reset tokens issued by an admin. Only the sha256 of the token is stored. A separate table (not columns on users) keeps secrets out of every `select * from users` and gives an audit trail.
+export const passwordResets = pgTable(
+  "password_resets",
+  {
+    tokenHash: text("token_hash").primaryKey(), // sha256 hex of the random token; lookup by this is the comparison
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    issuedBy: uuid("issued_by").references(() => users.id, { onDelete: "set null" }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    usedAt: timestamp("used_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("password_resets_user").on(t.userId)],
+);
 
 // ---- compliance rulebook (admin-editable; the agents service receives the ACTIVE rules with every check) ----
 export const ruleSeverity = pgEnum("rule_severity", ["critical", "major", "minor"]);
@@ -214,6 +231,7 @@ export const leaseDocuments = pgTable(
     s3Key: text("s3_key").notNull(), // the PDF itself lives in the private bucket, never in the database
     agentDocumentId: uuid("agent_document_id").notNull(), // the same PDF as indexed by the agents service
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }), // set = "deleted by the owner": a scrubbed tombstone kept ONLY so the daily upload cap still counts it. Every read treats it as missing.
   },
   (t) => [
     uniqueIndex("lease_documents_owner_hash").on(t.ownerId, t.contentHash), // one user, one copy of a file (also settles upload races)

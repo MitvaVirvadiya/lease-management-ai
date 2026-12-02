@@ -5,6 +5,7 @@ import { NestFactory } from "@nestjs/core";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
 import { createServer, type IncomingMessage, type Server } from "http";
 import { resolve } from "path";
+import { FILE_STORE } from "../file-store";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 // Real API + real Postgres + real S3 protocol (docker-compose `s3`) + a fake agents server. Skipped when the local services are not running.
@@ -19,10 +20,10 @@ try {
 }
 
 // ---- fake agents service ----
-type Mode = "ok" | "slow" | "scanned" | "down" | "broken";
+type Mode = "ok" | "slow" | "scanned" | "down" | "broken" | "deletefail";
 let mode: Mode = "ok";
 let agentsServer: Server;
-const seen = { index: [] as { bytes: number; key: string | undefined }[], checks: [] as { path: string; key: string | undefined; body: any }[] };
+const seen = { index: [] as { bytes: number; key: string | undefined }[], checks: [] as { path: string; key: string | undefined; body: any }[], deletes: [] as { id: string; key: string | undefined }[] };
 const FAKE_REPORT = { decision: "human_review", score: 82, reasons: [{ ruleId: "R6", effect: "review", why: "Entry notice not found" }], results: [{ ruleId: "R1", status: "compliant", quote: "Rent is Rs. 22,000", heading: "RENT", page: 1, reasoning: "ok" }], rules: [], runId: 7 };
 
 const readBody = (req: IncomingMessage) => new Promise<Buffer>((res) => { const c: Buffer[] = []; req.on("data", (d) => c.push(d)).on("end", () => res(Buffer.concat(c))); });
@@ -33,6 +34,11 @@ const startFakeAgents = () =>
       const send = (code: number, json: unknown) => res.writeHead(code, { "Content-Type": "application/json" }).end(JSON.stringify(json));
       const key = req.headers["x-api-key"] as string | undefined;
       if (mode === "down") return send(503, { error: "UPSTREAM_UNAVAILABLE", message: "provider down" });
+      if (req.method === "DELETE") {
+        if (mode === "deletefail") return send(500, { error: "INTERNAL" });
+        seen.deletes.push({ id: req.url!.split("/").pop()!, key });
+        return send(200, { deleted: true });
+      }
       if (req.method === "POST" && req.url === "/documents") {
         if (mode === "scanned") return send(422, { error: "NO_EXTRACTABLE_TEXT", message: "This PDF looks scanned: no text found." });
         if (mode === "slow") await new Promise((r) => setTimeout(r, 300)); // holds every upload between "already have it?" and "save it"
@@ -79,7 +85,8 @@ const call = async (method: string, path: string, opts: { token?: string; json?:
   return { status: res.status, headers: res.headers, json, raw };
 };
 const upload = (who: string, bytes: Buffer, name = "lease.pdf") => call("POST", "/compliance/documents", { token: tok[who], file: { bytes, name } });
-const docCount = async () => Number((await client`select count(*)::int as n from lease_documents`)[0]!.n);
+const docCount = async () => Number((await client`select count(*)::int as n from lease_documents where deleted_at is null`)[0]!.n); // live documents (tombstones excluded)
+const rowCount = async () => Number((await client`select count(*)::int as n from lease_documents`)[0]!.n);
 
 describe.skipIf(!up)("compliance over HTTP (needs Postgres + local s3)", () => {
   beforeAll(async () => {
@@ -275,6 +282,134 @@ describe.skipIf(!up)("compliance over HTTP (needs Postgres + local s3)", () => {
     expect((await call("POST", `/compliance/documents/${id}/check`, { token: tok.admin })).status).toBe(404);
     expect(seen.checks).toHaveLength(0);
     for (const bad of ["not-a-uuid", "00000000-0000-4000-8000-000000000000"]) expect((await call("GET", `/compliance/documents/${bad}`, { token: tok.alice })).status).toBe(404);
+  });
+
+  // ---------- delete my document ----------
+  it("DELETE removes my document: S3 object, rows (document and checks) and the agents' copy; a second delete is 404", async () => {
+    const id = (await upload("alice", pdf("to delete"))).json.id;
+    await call("POST", `/compliance/documents/${id}/check`, { token: tok.alice });
+    const [row] = await client`select agent_document_id from lease_documents where id = ${id}`;
+    expect(await s3Keys()).toHaveLength(1);
+    expect(Number((await client`select count(*)::int as n from compliance_checks where document_id = ${id}`)[0]!.n)).toBe(1);
+    seen.deletes.length = 0;
+
+    const r = await call("DELETE", `/compliance/documents/${id}`, { token: tok.alice });
+    expect(r.status).toBe(204);
+    expect(await s3Keys()).toHaveLength(0);
+    expect(await docCount()).toBe(0);
+    expect(Number((await client`select count(*)::int as n from compliance_checks where document_id = ${id}`)[0]!.n)).toBe(0);
+    expect(seen.deletes).toEqual([{ id: row!.agent_document_id, key: "test-agents-key" }]);
+    expect((await call("GET", `/compliance/documents/${id}`, { token: tok.alice })).status).toBe(404);
+    expect((await call("DELETE", `/compliance/documents/${id}`, { token: tok.alice })).status).toBe(404);
+  });
+
+  it("DELETE on someone else's document is 404 and leaves everything untouched (an admin may not delete it either); anonymous is 401; a bad id is 404", async () => {
+    const id = (await upload("alice", pdf("not yours"))).json.id;
+    seen.deletes.length = 0;
+    expect((await call("DELETE", `/compliance/documents/${id}`)).status).toBe(401);
+    expect((await call("DELETE", `/compliance/documents/${id}`, { token: tok.bob })).status).toBe(404);
+    expect((await call("DELETE", `/compliance/documents/${id}`, { token: tok.admin })).status).toBe(404);
+    expect((await call("DELETE", "/compliance/documents/not-a-uuid", { token: tok.alice })).status).toBe(404);
+    expect(await docCount()).toBe(1);
+    expect(await s3Keys()).toHaveLength(1);
+    expect(seen.deletes).toHaveLength(0);
+    expect((await call("GET", `/compliance/documents/${id}`, { token: tok.alice })).status).toBe(200);
+  });
+
+  it("if the agents service fails, the delete answers 502 and KEEPS the row so a retry works; the retry then finishes the job", async () => {
+    const id = (await upload("alice", pdf("agents will fail"))).json.id;
+    mode = "deletefail";
+    const bad = await call("DELETE", `/compliance/documents/${id}`, { token: tok.alice });
+    expect(bad.status).toBe(502);
+    expect(await docCount()).toBe(1); // still listed: the user is not told it is gone
+    mode = "down";
+    expect((await call("DELETE", `/compliance/documents/${id}`, { token: tok.alice })).status).toBe(503);
+    expect(await docCount()).toBe(1);
+    mode = "ok";
+    expect((await call("DELETE", `/compliance/documents/${id}`, { token: tok.alice })).status).toBe(204); // S3 object was already gone from the first attempt: still fine
+    expect(await docCount()).toBe(0);
+    expect(await s3Keys()).toHaveLength(0);
+  });
+
+  it("if S3 fails, the delete answers 502, keeps the row and does not touch the agents' copy", async () => {
+    const id = (await upload("alice", pdf("s3 will fail"))).json.id;
+    seen.deletes.length = 0;
+    const store = app.get(FILE_STORE) as { delete: (k: string) => Promise<void> };
+    const real = store.delete;
+    store.delete = async () => { throw new Error("s3 unreachable"); };
+    const bad = await call("DELETE", `/compliance/documents/${id}`, { token: tok.alice });
+    store.delete = real;
+    expect(bad.status).toBe(502);
+    expect(await docCount()).toBe(1);
+    expect(seen.deletes).toHaveLength(0);
+    expect((await call("DELETE", `/compliance/documents/${id}`, { token: tok.alice })).status).toBe(204);
+    expect(await docCount()).toBe(0);
+  });
+
+  it("two users who share one indexed copy: the agents' copy is deleted only with the last row", async () => {
+    const a = (await upload("alice", pdf("shared lease"))).json.id;
+    const b = (await upload("bob", pdf("shared lease"))).json.id;
+    await client`update lease_documents set agent_document_id = (select agent_document_id from lease_documents where id = ${a}) where id = ${b}`; // what the real agents service does: same bytes, one indexed copy
+    seen.deletes.length = 0;
+    expect((await call("DELETE", `/compliance/documents/${a}`, { token: tok.alice })).status).toBe(204);
+    expect(seen.deletes).toHaveLength(0);
+    expect((await call("GET", `/compliance/documents/${b}`, { token: tok.bob })).status).toBe(200);
+    expect((await call("DELETE", `/compliance/documents/${b}`, { token: tok.bob })).status).toBe(204);
+    expect(seen.deletes).toHaveLength(1);
+  });
+
+  it("deleting does NOT give the daily upload back: at the cap, upload + delete + upload is still refused (429) and the quota still shows the used count", async () => {
+    process.env.DAILY_UPLOAD_CAP = "2";
+    try {
+      const ids = [(await upload("alice", pdf("cap del one"))).json.id, (await upload("bob", pdf("cap del two"))).json.id];
+      expect((await call("DELETE", `/compliance/documents/${ids[0]}`, { token: tok.alice })).status).toBe(204);
+      expect((await call("DELETE", `/compliance/documents/${ids[1]}`, { token: tok.bob })).status).toBe(204);
+      expect(await docCount()).toBe(0);
+      expect((await call("GET", "/compliance/quota", { token: tok.alice })).json).toMatchObject({ cap: 2, used: 2, remaining: 0 });
+      const spent = seen.index.length;
+      expect((await upload("alice", pdf("cap del three"))).status).toBe(429);
+      expect(seen.index.length).toBe(spent);
+    } finally {
+      delete process.env.DAILY_UPLOAD_CAP;
+    }
+  });
+
+  it("a deleted document is a scrubbed tombstone that every read treats as missing (get, pdf, check, delete again, user list, admin list)", async () => {
+    const id = (await upload("alice", pdf("secret lease text"), "Secret Name.pdf")).json.id;
+    await upload("alice", pdf("kept lease"), "Kept.pdf");
+    expect((await call("DELETE", `/compliance/documents/${id}`, { token: tok.alice })).status).toBe(204);
+    const [t] = await client`select * from lease_documents where id = ${id}`;
+    expect(t!.deleted_at).not.toBeNull();
+    expect(JSON.stringify(t)).not.toMatch(/Secret Name/);
+    expect([t!.filename, t!.content_hash, t!.s3_key, t!.size_bytes]).toEqual(["deleted", `deleted:${id}`, `deleted:${id}`, 0]);
+    expect(await rowCount()).toBe(2);
+    for (const [m, p] of [["GET", `/compliance/documents/${id}`], ["GET", `/compliance/documents/${id}/pdf`], ["POST", `/compliance/documents/${id}/check`], ["DELETE", `/compliance/documents/${id}`]] as const) {
+      expect((await call(m, p, { token: tok.alice })).status).toBe(404);
+      expect((await call(m, p, { token: tok.admin })).status).toBe(404);
+    }
+    const mine = (await call("GET", "/compliance/documents", { token: tok.alice })).json;
+    expect(mine.items.map((d: any) => d.filename)).toEqual(["Kept.pdf"]);
+    expect(mine.total).toBe(1);
+    const all = (await call("GET", "/admin/compliance/documents", { token: tok.admin })).json;
+    expect(all.items.map((d: any) => d.filename)).toEqual(["Kept.pdf"]);
+    expect(all.total).toBe(1);
+  });
+
+  it("the same file can be uploaded again after deleting it (a new document that counts toward the cap)", async () => {
+    process.env.DAILY_UPLOAD_CAP = "3";
+    try {
+      const bytes = pdf("upload me twice");
+      const first = await upload("alice", bytes);
+      expect((await call("DELETE", `/compliance/documents/${first.json.id}`, { token: tok.alice })).status).toBe(204);
+      const again = await upload("alice", bytes);
+      expect(again.status).toBe(201); // not "you already have this file"
+      expect(again.json.id).not.toBe(first.json.id);
+      expect((await call("GET", `/compliance/documents/${again.json.id}`, { token: tok.alice })).status).toBe(200);
+      expect((await call("GET", "/compliance/quota", { token: tok.alice })).json).toMatchObject({ used: 2 });
+      expect(await s3Keys()).toHaveLength(1);
+    } finally {
+      delete process.env.DAILY_UPLOAD_CAP;
+    }
   });
 
   it("downloads the exact bytes as a non-executable inline PDF", async () => {

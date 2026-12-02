@@ -6,7 +6,7 @@ import { CheckUnavailableError } from "../compliance/runCheck.js";
 const KEY = "test-key-123";
 const DOC = "0b9a1f6e-6c1c-4a8e-9b53-0d6b6a1f2c11";
 
-const makeDeps = (over: Partial<Deps> = {}): Deps => ({ index: vi.fn(async () => ({ documentId: DOC, chunkCount: 10, alreadyExisted: false })), check: vi.fn(async (documentId) => ({ documentId, decision: "approved", score: 100, reasons: [], runId: 1, results: [], rules: [] }) as any), ping: vi.fn(async () => 1), stats: vi.fn(async (days: number) => ({ windowDays: days, totalChecks: 0 }) as any), ...over });
+const makeDeps = (over: Partial<Deps> = {}): Deps => ({ index: vi.fn(async () => ({ documentId: DOC, chunkCount: 10, alreadyExisted: false })), check: vi.fn(async (documentId) => ({ documentId, decision: "approved", score: 100, reasons: [], runId: 1, results: [], rules: [] }) as any), ping: vi.fn(async () => 1), stats: vi.fn(async (days: number) => ({ windowDays: days, totalChecks: 0 }) as any), remove: vi.fn(async () => true), ...over });
 
 const upload = (mimetype = "application/pdf", field = "file") => {
   const boundary = "----b";
@@ -106,5 +106,28 @@ describe("POST /documents/:id/check", () => {
     expect((await app.inject({ url: "/stats?days=abc", headers: { "x-api-key": KEY } })).statusCode).toBe(400);
     expect((await app.inject({ url: "/stats?days=30", headers: { "x-api-key": KEY } })).json()).toMatchObject({ windowDays: 30 });
     expect(deps.stats).toHaveBeenCalledWith(30);
+  });
+});
+
+describe("DELETE /documents/:id", () => {
+  it("needs the service key", async () => {
+    const deps = makeDeps();
+    const app = server(deps);
+    expect((await app.inject({ method: "DELETE", url: `/documents/${DOC}` })).statusCode).toBe(401);
+    expect((await app.inject({ method: "DELETE", url: `/documents/${DOC}`, headers: { "x-api-key": "wrong-key-xxx" } })).statusCode).toBe(401);
+    expect(deps.remove).not.toHaveBeenCalled();
+  });
+  it("deletes with the key, and is idempotent when the document is already gone", async () => {
+    const deps = makeDeps();
+    const ok = await server(deps).inject({ method: "DELETE", url: `/documents/${DOC}`, headers: { "x-api-key": KEY } });
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json()).toEqual({ deleted: true });
+    expect(deps.remove).toHaveBeenCalledWith(DOC);
+    const gone = await server(makeDeps({ remove: async () => false })).inject({ method: "DELETE", url: `/documents/${DOC}`, headers: { "x-api-key": KEY } });
+    expect(gone.statusCode).toBe(200);
+    expect(gone.json()).toEqual({ deleted: false });
+  });
+  it("400 for an id that is not a uuid", async () => {
+    expect((await server().inject({ method: "DELETE", url: "/documents/nope", headers: { "x-api-key": KEY } })).statusCode).toBe(400);
   });
 });

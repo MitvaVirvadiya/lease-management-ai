@@ -1,4 +1,4 @@
-import { ArgumentsHost, BadRequestException, Catch, Controller, ExceptionFilter, Get, Inject, Param, Post, Query, Res, StreamableFile, UploadedFile, UseInterceptors } from "@nestjs/common";
+import { ArgumentsHost, BadRequestException, Catch, Controller, Delete, ExceptionFilter, Get, HttpCode, Inject, Param, Post, Query, Res, StreamableFile, UploadedFile, UseInterceptors } from "@nestjs/common";
 import { FileInterceptor } from "@nestjs/platform-express";
 import type { Response } from "express";
 import { memoryStorage } from "multer";
@@ -59,6 +59,13 @@ export class ComplianceController {
   async pdf(@Param("id") id: string, @CurrentUser() user: Session, @Res({ passthrough: true }) res: Response): Promise<StreamableFile> {
     res.set({ "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store", "Content-Security-Policy": "sandbox" }); // a PDF must never run as a page
     return this.svc.pdf(user, id);
+  }
+
+  /** Owner only (an admin gets 404 for someone else's document, like every other owner-only route). 204 on success; 502 and nothing lost if a copy could not be removed: retry. */
+  @Delete("documents/:id")
+  @HttpCode(204)
+  async remove(@Param("id") id: string, @CurrentUser() user: Session): Promise<void> {
+    await this.svc.remove(user, id);
   }
 
   @Post("documents/:id/check")

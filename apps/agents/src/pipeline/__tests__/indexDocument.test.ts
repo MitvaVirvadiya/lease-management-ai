@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { closePool, getPool } from "../../db/pool.js";
 import { migrate } from "../../db/migrate.js";
 import { indexDocument, searchDocument } from "../indexDocument.js";
+import { deleteDocument, saveCheckRun } from "../../store/store.js";
 
 process.env.DATABASE_URL ??= "postgresql://postgres:postgres@localhost:5432/lease_os";
 
@@ -69,5 +70,18 @@ describe.skipIf(!dbUp)("indexDocument + searchDocument (needs Postgres with pgve
     ).rejects.toThrow("provider down");
     const { rows } = await getPool().query("select count(*)::int as n from rag.documents");
     expect(rows[0].n).toBe(0);
+  });
+
+  it("deleteDocument removes the document, its chunks and its check runs, and is idempotent", async () => {
+    await getPool().query("delete from rag.documents");
+    const keep = await indexDocument(Buffer.from(await pdf()), { embed: fakeEmbed });
+    await saveCheckRun({ documentId: keep.documentId, decision: "approved", score: 100, rules: [], results: [], reasons: [] });
+    const count = async (t: string) => (await getPool().query(`select count(*)::int as n from rag.${t}`)).rows[0].n as number;
+    expect(await count("chunks")).toBeGreaterThan(0);
+    expect(await count("check_runs")).toBe(1);
+
+    expect(await deleteDocument(keep.documentId)).toBe(true);
+    expect([await count("documents"), await count("chunks"), await count("check_runs")]).toEqual([0, 0, 0]);
+    expect(await deleteDocument(keep.documentId)).toBe(false); // already gone: not an error
   });
 });
