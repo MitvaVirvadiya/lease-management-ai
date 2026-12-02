@@ -100,12 +100,25 @@ export class ComplianceService {
     }
   }
 
-  /** The day is the UTC day (resets at 00:00 UTC). Two uploads arriving at the same instant can overshoot the cap by one or two; fine for a cost guard. */
+  /** New uploads stored since 00:00 UTC today, by everyone. This is the number the daily cap is compared with. */
+  private async uploadsToday(): Promise<number> {
+    const [row] = await db.select({ n: sql<number>`count(*)::int` }).from(leaseDocuments).where(sql`${leaseDocuments.createdAt} >= date_trunc('day', now() at time zone 'UTC') at time zone 'UTC'`);
+    return row?.n ?? 0;
+  }
+
+  /** What the upload page shows: "3 of 5 used, 2 left". `cap` and `remaining` are null when no cap is configured. The day is the UTC day (resets at 00:00 UTC). */
+  async quota(): Promise<{ cap: number | null; used: number; remaining: number | null; resetsAt: string }> {
+    const cap = dailyUploadCap();
+    const used = await this.uploadsToday();
+    const now = new Date();
+    return { cap, used, remaining: cap === null ? null : Math.max(0, cap - used), resetsAt: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1)).toISOString() };
+  }
+
+  /** Two uploads arriving at the same instant can overshoot the cap by one or two; fine for a cost guard. */
   private async assertUnderDailyCap(): Promise<void> {
     const cap = dailyUploadCap();
     if (cap === null) return;
-    const [row] = await db.select({ n: sql<number>`count(*)::int` }).from(leaseDocuments).where(sql`${leaseDocuments.createdAt} >= date_trunc('day', now() at time zone 'UTC') at time zone 'UTC'`);
-    if ((row?.n ?? 0) >= cap) throw new HttpException(`Today's upload limit (${cap} leases for everyone) has been reached. Try again tomorrow; the day resets at 00:00 UTC.`, HttpStatus.TOO_MANY_REQUESTS);
+    if ((await this.uploadsToday()) >= cap) throw new HttpException(`Today's upload limit (${cap} leases for everyone) has been reached. Try again tomorrow; the day resets at 00:00 UTC.`, HttpStatus.TOO_MANY_REQUESTS);
   }
 
   /** Only the owner runs a check (it costs money and is the owner's). */

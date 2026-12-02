@@ -39,6 +39,12 @@ export class ComplianceController {
     return doc;
   }
 
+  /** How many of today's uploads are used (the cap is shared by all users). Any logged-in user may read it; it is only a count. */
+  @Get("quota")
+  quota() {
+    return this.svc.quota();
+  }
+
   @Get("documents")
   list(@Query() q: unknown, @CurrentUser() user: Session) {
     return this.svc.list({ ownerId: user.sub, ...query(UserList, q) });

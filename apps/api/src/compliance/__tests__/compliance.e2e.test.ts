@@ -151,6 +151,29 @@ describe.skipIf(!up)("compliance over HTTP (needs Postgres + local s3)", () => {
     }
   });
 
+  it("quota endpoint: used, remaining and reset time follow the cap; no cap gives nulls; login required", async () => {
+    expect((await call("GET", "/compliance/quota")).status).toBe(401);
+    delete process.env.DAILY_UPLOAD_CAP;
+    const none = (await call("GET", "/compliance/quota", { token: tok.alice })).json;
+    expect(none).toMatchObject({ cap: null, used: 0, remaining: null });
+    process.env.DAILY_UPLOAD_CAP = "3";
+    try {
+      expect((await call("GET", "/compliance/quota", { token: tok.alice })).json).toMatchObject({ cap: 3, used: 0, remaining: 3 });
+      await upload("alice", pdf("quota one"));
+      await upload("bob", pdf("quota two")); // another user's upload counts for everyone
+      const two = (await call("GET", "/compliance/quota", { token: tok.alice })).json;
+      expect(two).toMatchObject({ cap: 3, used: 2, remaining: 1 });
+      expect(new Date(two.resetsAt).getTime()).toBeGreaterThan(Date.now()); // next 00:00 UTC
+      expect(new Date(two.resetsAt).getUTCHours()).toBe(0);
+      await upload("alice", pdf("quota three"));
+      expect((await call("GET", "/compliance/quota", { token: tok.bob })).json).toMatchObject({ used: 3, remaining: 0 });
+      process.env.DAILY_UPLOAD_CAP = "2"; // cap lowered below what is already used: remaining never goes negative
+      expect((await call("GET", "/compliance/quota", { token: tok.bob })).json).toMatchObject({ cap: 2, used: 3, remaining: 0 });
+    } finally {
+      delete process.env.DAILY_UPLOAD_CAP;
+    }
+  });
+
   it("rejects: no token, no file, wrong field name, not a PDF (even with a PDF content type), and files over 10 MB", async () => {
     expect((await call("POST", "/compliance/documents", { file: { bytes: pdf("x") } })).status).toBe(401);
     expect((await call("POST", "/compliance/documents", { token: tok.alice })).status).toBe(400);
