@@ -1,6 +1,6 @@
 import { BadRequestException, HttpException, HttpStatus, Inject, Injectable, Logger, NotFoundException, StreamableFile, UnsupportedMediaTypeException, BadGatewayException, UnprocessableEntityException } from "@nestjs/common";
 import { createHash, randomUUID } from "crypto";
-import { desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Session } from "../auth/token";
 import { db } from "../db/client";
@@ -100,7 +100,8 @@ export class ComplianceService {
     }
   }
 
-  /** New uploads stored since 00:00 UTC today, by everyone. This is the number the daily cap is compared with. */
+  /** New uploads stored since 00:00 UTC today, by everyone. This is the number the daily cap is compared with.
+   *  It deliberately counts tombstones (deleted documents): deleting a lease must not hand the upload back, or the cap could be bypassed by upload, delete, repeat. Do NOT add a deleted_at filter here. */
   private async uploadsToday(): Promise<number> {
     const [row] = await db.select({ n: sql<number>`count(*)::int` }).from(leaseDocuments).where(sql`${leaseDocuments.createdAt} >= date_trunc('day', now() at time zone 'UTC') at time zone 'UTC'`);
     return row?.n ?? 0;
@@ -166,7 +167,8 @@ export class ComplianceService {
    * Delete my document. Order is deliberate: the external copies go first, the database row LAST.
    *  1. S3 object (S3 DeleteObject succeeds for a key that is already gone, so a retry is safe),
    *  2. the agents' chunks and embeddings (skipped while another row still uses the same indexed copy, see below; the agents delete is idempotent too),
-   *  3. the database row (compliance_checks go with it, ON DELETE CASCADE).
+   *  3. the database: the compliance_checks rows are deleted, and the document row is kept as a scrubbed TOMBSTONE (deleted_at = now(), filename/hash/key/size replaced, no lease information left).
+   *     The tombstone exists for one reason: the daily upload cap counts rows by created_at, so a hard delete would let a user upload, delete and upload again past the cap. Every read treats a tombstone as missing.
    * If step 1 or 2 fails we answer 502 and KEEP the row: the user still sees the document, knows it is not gone, and can press Delete again.
    * The cost of that order: after a failure at step 2 the PDF is already gone from S3 while the row remains (the PDF link then says "no longer available"); retry finishes the job.
    * The agents service dedupes by file hash across users, so two users who uploaded the same file share ONE indexed copy. We only delete it when no other row points at it.
@@ -179,7 +181,7 @@ export class ComplianceService {
       this.log.error(`delete ${doc.id}: S3 delete failed: ${err instanceof Error ? err.message : err}`);
       throw new BadGatewayException("The file could not be deleted right now. Nothing was removed from your list; try again.");
     }
-    const [others] = await db.select({ n: sql<number>`count(*)::int` }).from(leaseDocuments).where(sql`${leaseDocuments.agentDocumentId} = ${doc.agentDocumentId} and ${leaseDocuments.id} <> ${doc.id}`);
+    const [others] = await db.select({ n: sql<number>`count(*)::int` }).from(leaseDocuments).where(sql`${leaseDocuments.agentDocumentId} = ${doc.agentDocumentId} and ${leaseDocuments.id} <> ${doc.id} and ${leaseDocuments.deletedAt} is null`);
     if (!others || others.n === 0) {
       try {
         await this.agents.remove(doc.agentDocumentId);
@@ -189,7 +191,14 @@ export class ComplianceService {
         throw new BadGatewayException("The analysis copy could not be deleted right now. The lease is still listed; try again.");
       }
     }
-    await db.delete(leaseDocuments).where(eq(leaseDocuments.id, doc.id));
+    await db.transaction(async (tx) => {
+      await tx.delete(complianceChecks).where(eq(complianceChecks.documentId, doc.id));
+      // content_hash is scrubbed too, so the unique (owner_id, content_hash) index lets the same file be uploaded again
+      await tx
+        .update(leaseDocuments)
+        .set({ deletedAt: sql`now()`, filename: "deleted", sizeBytes: 0, contentHash: sql`'deleted:' || ${leaseDocuments.id}::text`, s3Key: sql`'deleted:' || ${leaseDocuments.id}::text`, agentDocumentId: sql`gen_random_uuid()` })
+        .where(and(eq(leaseDocuments.id, doc.id), isNull(leaseDocuments.deletedAt)));
+    });
   }
 
   /** One list for both screens: a user's own documents, or (no ownerId) everyone's with the owner's email. Latest check only. */
@@ -202,7 +211,7 @@ export class ComplianceService {
         from lease_documents d
         join users u on u.id = d.owner_id
         left join lateral (select id, decision, score, created_at from compliance_checks where document_id = d.id order by created_at desc limit 1) c on true
-       where ${owner} and ${decision}
+       where d.deleted_at is null and ${owner} and ${decision}
        order by d.created_at desc
        limit ${f.limit} offset ${f.offset}`);
     const items = [...rows].map((r) => ({
@@ -220,14 +229,14 @@ export class ComplianceService {
 
   /** Someone else's document looks exactly like a missing one (404, never 403), so ids cannot be probed. Admins may read (not run checks on) any document. */
   private async loadVisible(user: Session, id: string, opts: { ownerOnly?: boolean } = {}): Promise<DocRow> {
-    const [doc] = await db.select().from(leaseDocuments).where(eq(leaseDocuments.id, parseId(id))).limit(1);
+    const [doc] = await db.select().from(leaseDocuments).where(and(eq(leaseDocuments.id, parseId(id)), isNull(leaseDocuments.deletedAt))).limit(1); // a tombstone is "not found"
     const allowed = doc && (doc.ownerId === user.sub || (user.role === "admin" && !opts.ownerOnly));
     if (!allowed) throw new NotFoundException("Document not found");
     return doc;
   }
 
   private async findByHash(ownerId: string, contentHash: string): Promise<DocRow | undefined> {
-    const rows = await db.select().from(leaseDocuments).where(sql`${leaseDocuments.ownerId} = ${ownerId} and ${leaseDocuments.contentHash} = ${contentHash}`).limit(1);
+    const rows = await db.select().from(leaseDocuments).where(sql`${leaseDocuments.ownerId} = ${ownerId} and ${leaseDocuments.contentHash} = ${contentHash} and ${leaseDocuments.deletedAt} is null`).limit(1);
     return rows[0];
   }
 
