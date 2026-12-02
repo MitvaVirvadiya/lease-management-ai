@@ -84,7 +84,8 @@ describe.skipIf(!up)("auth over HTTP (needs Postgres)", () => {
     expect((await call("GET", "/api/stages", { token: user })).status).toBe(403);
 
     const { signToken } = await import("../token");
-    const admin = signToken({ sub: "3f0c1c52-0000-4000-8000-000000000009", email: "boss@test.invalid", role: "admin" });
+    const [boss] = await client`insert into users (email, password_hash, role) values ('boss@test.invalid', 'x', 'admin') returning id`; // the guard now checks the user exists
+    const admin = signToken({ sub: boss!.id, email: "boss@test.invalid", role: "admin" });
     expect((await call("GET", "/api/stages", { token: admin })).status).toBe(200);
   });
 });

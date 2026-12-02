@@ -45,3 +45,10 @@ describe("sameOrigin (cross-site request guard)", () => {
     expect(sameOrigin(h({ origin: "https://app.example.com" }))).toBe(false);
   });
 });
+
+describe("proxy allow-list for password routes", () => {
+  it("allows change-password but not reset-password (public, has its own route)", () => {
+    expect(isAllowedProxyPath(["auth", "change-password"])).toBe(true);
+    expect(isAllowedProxyPath(["auth", "reset-password"])).toBe(false);
+  });
+});

@@ -4,7 +4,7 @@ import { decodeSession, SESSION_COOKIE } from "@/lib/session";
 // Everything needs a login except the login and register pages and the auth endpoints.
 // This only checks "is there a token that has not expired" so people land on the login page instead of an error.
 // The real access control is in the API.
-const PUBLIC = ["/login", "/register"];
+const PUBLIC = ["/login", "/register", "/reset-password"];
 
 export function middleware(req: NextRequest) {
   const { pathname, search } = req.nextUrl;

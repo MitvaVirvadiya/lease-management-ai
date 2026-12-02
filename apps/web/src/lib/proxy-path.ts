@@ -1,6 +1,6 @@
 // Which API paths the browser may reach through /api/proxy. This is a convenience filter, not the security boundary:
 // the API still checks the token and the role on every call. It keeps the proxy from becoming "send anything anywhere".
-const ALLOWED = [/^auth\/me$/, /^compliance(\/|$)/, /^admin(\/|$)/, /^rules$/, /^api(\/|$)/, /^health$/];
+const ALLOWED = [/^auth\/me$/, /^auth\/change-password$/, /^compliance(\/|$)/, /^admin(\/|$)/, /^rules$/, /^api(\/|$)/, /^health$/];
 
 export function isAllowedProxyPath(segments: string[]): boolean {
   if (segments.length === 0) return false;

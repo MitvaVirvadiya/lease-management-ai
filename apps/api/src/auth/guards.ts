@@ -1,5 +1,8 @@
 import { CanActivate, createParamDecorator, ExecutionContext, ForbiddenException, Inject, Injectable, SetMetadata, UnauthorizedException } from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
+import { eq } from "drizzle-orm";
+import { db } from "../db/client";
+import { users } from "../db/schema";
 import { Role, Session, verifyToken } from "./token";
 
 const PUBLIC_KEY = "isPublic";
@@ -16,13 +19,17 @@ type AuthedRequest = { headers: { authorization?: string }; user?: Session };
 export class AuthGuard implements CanActivate {
   constructor(@Inject(Reflector) private readonly reflector: Reflector) {}
 
-  canActivate(ctx: ExecutionContext): boolean {
+  async canActivate(ctx: ExecutionContext): Promise<boolean> {
     if (this.reflector.getAllAndOverride<boolean>(PUBLIC_KEY, [ctx.getHandler(), ctx.getClass()])) return true;
     const req = ctx.switchToHttp().getRequest<AuthedRequest>();
     const header = req.headers.authorization;
     const token = header?.startsWith("Bearer ") ? header.slice(7) : undefined;
     const session = token ? verifyToken(token) : null;
     if (!session) throw new UnauthorizedException();
+    // One indexed primary-key lookup per request: a token issued before the last password change (or for a deleted user) stops working.
+    // Seconds compare: a token minted in the same second as the change is still accepted (known, tiny window).
+    const [row] = await db.select({ changedAt: users.passwordChangedAt }).from(users).where(eq(users.id, session.sub)).limit(1);
+    if (!row || (row.changedAt && session.iat !== undefined && Math.floor(row.changedAt.getTime() / 1000) > session.iat)) throw new UnauthorizedException();
     req.user = session;
     return true;
   }
