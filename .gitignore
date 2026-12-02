@@ -36,3 +36,4 @@ apps/agents/evals/leases/
 
 # browser smoke screenshots
 apps/web/e2e/shots/
+.claude/worktrees/

@@ -16,11 +16,10 @@ git config --global --get user.email                                       # che
 Old commits made with another address stay unlinked unless the history is rewritten.
 
 ## Get the code
-The work branch is **`claude/agents-app`** (not `main`). Everything is pushed to `github.com/MitvaVirvadiya/lease-management-ai`.
+Work from **`main`** (the compliance work was merged on 2026-12-02; the old `claude/agents-app` branch is obsolete). Everything is pushed to `github.com/MitvaVirvadiya/lease-management-ai`.
 ```bash
 git clone https://github.com/MitvaVirvadiya/lease-management-ai.git
 cd lease-management-ai
-git checkout claude/agents-app
 npm install            # from the repo root: installs all three workspaces
 ```
 The folder can live anywhere. Record where it is in `docs/machine-paths.md`.

@@ -2,7 +2,7 @@
 
 > ## Two products in this repo
 >
-> 1. **Lease compliance checker (the current work, branch `claude/agents-app`).** Users log in, upload a lease PDF, and get a decision (`approved`, `human_review` or `rejected`) with the exact quote and page behind every rule. Admins see everyone's leases and edit the rulebook. Built from `apps/agents` (RAG + LLM judge), `apps/api` (auth, rules, documents, S3) and `apps/web`. **Start with `docs/new-machine-setup.md` and `CLAUDE.md` ("Current state").**
+> 1. **Lease compliance checker (the current work, live, on `main`).** Users log in, upload a lease PDF, and get a decision (`approved`, `human_review` or `rejected`) with the exact quote and page behind every rule. Admins see everyone's leases and edit the rulebook. Built from `apps/agents` (RAG + LLM judge), `apps/api` (auth, rules, documents, S3) and `apps/web`. **Start with `docs/new-machine-setup.md` and `CLAUDE.md` ("Current state").**
 > 2. **The original lease portfolio console** described in the rest of this README (Wax-seal counsel). It still runs, but its pages and API routes are now **admin-only**: sign in as an admin first.
 >
 > Compliance app in one picture:
@@ -19,6 +19,31 @@
 In-house real-estate counsel for **Northstar Retail**: upload a commercial lease, extract 50+ fields, human-seal the particulars, then commit an outlet, rent schedule, and critical-date alerts. A six-stage matter pipeline and a tool-grounded portfolio chat sit on top.
 
 This is a designed product for counsel + store development — not a CRM grid.
+
+---
+
+## Live deployment and accounts
+
+The compliance app runs on AWS at <https://leaseai.mitvavirvadiya.space/> (one EC2 server, Docker Compose + Caddy HTTPS, Neon Postgres, S3 for PDFs, config in Parameter Store). A push to `main` runs the tests (CI) and, only if they pass, builds the images and deploys through GitHub Actions with a keyless AWS login (OIDC). Sign-up is closed; accounts are created with the seed scripts below. Step-by-step setup: [`docs/aws-beginner-guide.md`](docs/aws-beginner-guide.md). Want to try it with the sample leases? Clone and run it yourself: [`demo/README.md`](demo/README.md).
+
+**Create accounts (locally).** Run from the repo root after `docker compose up -d` and `npm run db:migrate`. Choose your own email and password (at least 10 characters). Re-running resets that account's password; the user seed never changes an existing account's role.
+```bash
+# one admin (can see every lease and edit the rulebook)
+ADMIN_EMAIL=you@example.com ADMIN_PASSWORD='choose-a-password' npm run db:seed-admin -w @lease-os/api
+# one or more normal users
+SEED_USERS_JSON='[{"email":"user1@example.com","password":"choose-a-password"}]' npm run db:seed-users -w @lease-os/api
+```
+**Create accounts (on the server, in production).** Open a shell with Session Manager (`aws ssm start-session --target <instance-id>`, then `sudo -iu ubuntu`), then:
+```bash
+cd /opt/lease-os/deploy
+ADMIN_EMAIL=you@example.com ADMIN_PASSWORD='choose-a-password' \
+  docker compose -f docker-compose.prod.yml run --rm --no-deps -e ADMIN_EMAIL -e ADMIN_PASSWORD api npm run db:seed-admin
+SEED_USERS_JSON='[{"email":"user1@example.com","password":"choose-a-password"}]' \
+  docker compose -f docker-compose.prod.yml run --rm --no-deps -e SEED_USERS_JSON api npm run db:seed-users
+```
+The passwords live only in your command, never in a file. The deploy does not run these (it would reset passwords). Daily limit: `DAILY_UPLOAD_CAP` (5 new uploads a day for everyone together; empty means no limit).
+
+**Models.** Judge: Inception Mercury 3 (free now; its API shuts down 2026-12-28). Embeddings: Google `gemini-embedding-001`, 768 dimensions. The evals were measured on exactly this pair: change the judge and you must rerun them; change the embedding model and you must re-index the leases and rerun them.
 
 ---
 
