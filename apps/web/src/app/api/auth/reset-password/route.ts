@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { apiBase, sameOrigin } from "@/lib/session";
+import { apiBase, clientIpHeader, sameOrigin } from "@/lib/session";
 
 // POST /api/auth/reset-password: public (the one-time token is the credential). Forwards {token, newPassword}; sets no cookie.
 export async function POST(req: NextRequest) {
@@ -12,7 +12,7 @@ export async function POST(req: NextRequest) {
   }
   let upstream: Response;
   try {
-    upstream = await fetch(`${apiBase()}/auth/reset-password`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(15_000) });
+    upstream = await fetch(`${apiBase()}/auth/reset-password`, { method: "POST", headers: { "Content-Type": "application/json", ...clientIpHeader(req.headers) }, body: JSON.stringify(body), signal: AbortSignal.timeout(15_000) });
   } catch {
     return NextResponse.json({ message: "The service is not reachable right now. Try again in a minute." }, { status: 503 });
   }

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { apiBase, cookieOptions, sameOrigin, SESSION_COOKIE } from "@/lib/session";
+import { apiBase, clientIpHeader, cookieOptions, sameOrigin, SESSION_COOKIE } from "@/lib/session";
 
 // POST /api/auth/login | register | logout. The only place the token is turned into a cookie.
 export async function POST(req: NextRequest, ctx: { params: Promise<{ action: string }> }) {
@@ -22,7 +22,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ action: st
 
   let upstream: Response;
   try {
-    upstream = await fetch(`${apiBase()}/auth/${action}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(15_000) });
+    upstream = await fetch(`${apiBase()}/auth/${action}`, { method: "POST", headers: { "Content-Type": "application/json", ...clientIpHeader(req.headers) }, body: JSON.stringify(body), signal: AbortSignal.timeout(15_000) });
   } catch {
     return NextResponse.json({ message: "The service is not reachable right now. Try again in a minute." }, { status: 503 });
   }
