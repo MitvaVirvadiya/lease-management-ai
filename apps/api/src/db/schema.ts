@@ -214,6 +214,7 @@ export const leaseDocuments = pgTable(
     s3Key: text("s3_key").notNull(), // the PDF itself lives in the private bucket, never in the database
     agentDocumentId: uuid("agent_document_id").notNull(), // the same PDF as indexed by the agents service
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }), // set = "deleted by the owner": a scrubbed tombstone kept ONLY so the daily upload cap still counts it. Every read treats it as missing.
   },
   (t) => [
     uniqueIndex("lease_documents_owner_hash").on(t.ownerId, t.contentHash), // one user, one copy of a file (also settles upload races)

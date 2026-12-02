@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { css } from "styled-system/css";
 import type { DocList } from "@/lib/compliance-types";
+import { DeleteButton } from "./DeleteButton";
 import { Badge, DecisionBadge, kb, linkStyle, muted, when } from "./labels";
 
 const th = css({ textAlign: "left", fontSize: "11px", letterSpacing: "0.12em", textTransform: "uppercase", color: "foil", fontWeight: "500", py: "8px", pr: "14px", borderBottom: "1px solid rgba(196,165,116,0.35)" });
@@ -28,6 +29,11 @@ export function DocumentTable({ list, showOwner = false, empty }: { list: DocLis
             <th scope="col" className={th}>
               Latest result
             </th>
+            {!showOwner && (
+              <th scope="col" className={th}>
+                <span className={css({ srOnly: true })}>Actions</span>
+              </th>
+            )}
           </tr>
         </thead>
         <tbody>
@@ -49,6 +55,11 @@ export function DocumentTable({ list, showOwner = false, empty }: { list: DocLis
               ) : (
                 <Badge tone="neutral">Not checked yet</Badge>
               )}</td>
+              {!showOwner && (
+                <td className={td}>
+                  <DeleteButton id={d.id} filename={d.filename} />
+                </td>
+              )}
             </tr>
           ))}
         </tbody>

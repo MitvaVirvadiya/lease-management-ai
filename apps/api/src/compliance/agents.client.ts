@@ -12,9 +12,12 @@ export class UpstreamUnavailableException extends ServiceUnavailableException {}
 export interface AgentsClient {
   index(bytes: Buffer, filename: string): Promise<IndexResult>;
   check(agentDocumentId: string, rules: AgentRule[], signal?: AbortSignal): Promise<AgentReport>;
+  /** Remove the indexed chunks, embeddings and check runs. Idempotent: an already-deleted document is not an error. */
+  remove(agentDocumentId: string): Promise<void>;
 }
 
 const INDEX_TIMEOUT_MS = 60_000; // reading + embedding a lease
+const DELETE_TIMEOUT_MS = 15_000;
 const CHECK_TIMEOUT_MS = 100_000; // the agents service has its own 90 s budget; this one only stops us waiting forever
 
 /** HTTP client for apps/agents. Only this file knows its URLs; everything else gets typed results and clean exceptions. */
@@ -36,6 +39,10 @@ export class HttpAgentsClient implements AgentsClient {
   check(agentDocumentId: string, rules: AgentRule[], signal?: AbortSignal): Promise<AgentReport> {
     const timeout = AbortSignal.timeout(CHECK_TIMEOUT_MS);
     return this.request<AgentReport>(`/documents/${agentDocumentId}/check`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ rules }) }, signal ? AbortSignal.any([timeout, signal]) : timeout);
+  }
+
+  async remove(agentDocumentId: string): Promise<void> {
+    await this.request<{ deleted: boolean }>(`/documents/${encodeURIComponent(agentDocumentId)}`, { method: "DELETE" }, AbortSignal.timeout(DELETE_TIMEOUT_MS));
   }
 
   private async request<T>(path: string, init: RequestInit, signal: AbortSignal): Promise<T> {
