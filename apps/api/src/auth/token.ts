@@ -1,7 +1,7 @@
 import jwt from "jsonwebtoken";
 
 export type Role = "user" | "admin";
-export type Session = { sub: string; role: Role; email: string };
+export type Session = { sub: string; role: Role; email: string; iat?: number }; // iat (seconds) is set on verified tokens
 
 const MIN_SECRET_LENGTH = 32;
 const EXPIRES_IN = "8h";
@@ -21,7 +21,7 @@ export function verifyToken(token: string): Session | null {
   try {
     const p = jwt.verify(token, secret, { algorithms: ["HS256"] }) as jwt.JwtPayload; // pinning the algorithm blocks the "alg: none" trick
     if (typeof p.sub !== "string" || typeof p.email !== "string" || (p.role !== "user" && p.role !== "admin")) return null;
-    return { sub: p.sub, role: p.role, email: p.email };
+    return { sub: p.sub, role: p.role, email: p.email, iat: typeof p.iat === "number" ? p.iat : undefined };
   } catch {
     return null;
   }

@@ -7,7 +7,7 @@ import { css, cx } from "styled-system/css";
 import { WaxSeal } from "@/components/ui/wax-seal";
 
 type Link_ = { href: string; label: string };
-const USER_NAV: Link_[] = [{ href: "/compliance", label: "My leases" }];
+const USER_NAV: Link_[] = [{ href: "/compliance", label: "My leases" }, { href: "/account/password", label: "Password" }];
 const ADMIN_NAV: Link_[] = [
   { href: "/admin/documents", label: "All leases" },
   { href: "/admin/rules", label: "Rulebook" },

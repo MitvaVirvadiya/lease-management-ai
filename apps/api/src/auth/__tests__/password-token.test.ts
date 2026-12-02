@@ -26,7 +26,7 @@ describe("password hashing", () => {
 
 describe("tokens", () => {
   it("round-trips a session", () => {
-    expect(verifyToken(signToken(session))).toEqual(session);
+    expect(verifyToken(signToken(session))).toMatchObject(session);
   });
 
   it("rejects a token signed with another secret", () => {
