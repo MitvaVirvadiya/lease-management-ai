@@ -1,99 +1,102 @@
-# M5: deploy the compliance app to AWS (end-to-end plan)
+# M5: put the compliance app on AWS (simple version: one EC2 server)
 
-Status 2026-12-02: **plan only. Nothing has been created on AWS and no code for M5 exists yet.** Written from the repo and from AWS's own pages read on 2026-12-01/02. Every fact is tagged **[AWS]** (read on an AWS page), **[3rd]** (third-party blog only, treat as a hint), **[repo]** (checked in this repo) or **[unverified]**. Prices are us-east-1 and change; re-check before spending.
+**Status 2026-12-02: PAUSED on purpose. Nothing is built and nothing exists on AWS.** The owner will decide and do this around **2026-12-20/21**, the week before the interview. Until then, no Dockerfiles, no CI, no AWS account work. This file is the plan to pick up then.
 
-This repo is public: no account IDs, keys, emails or personal data go in this file or in any file of M5.
+This repo is public: no account IDs, keys, domain names or personal data in this file or in any M5 file.
 
-## 1. Decisions needed from the owner before step P1 starts
+Tags: **[AWS]** read on an AWS page; **[3rd]** third-party site only (treat as a rough guess); **[repo]** checked in this repo; **[unverified]** not checked.
 
-| # | Decision | Recommendation | Why it blocks |
-|---|---|---|---|
-| D1 | AWS account state: plan (Free or Paid), credits left, credit expiry | Check in Billing > Credits | Free plan **closes the account** after 6 months or when credits run out, whichever is first; 90 days to upgrade to Paid or lose everything [AWS] |
-| D2 | LLM that replaces Mercury (shuts down 2026-12-28) | Pick one, set `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY`, rerun evals | A deploy without it returns errors after 2026-12-28 [repo]. No option verified yet. |
-| D3 | Deploy style: keep running, or deploy for a demo and tear down | Demo and tear down (see section 4) | Decides whether the monthly cost matters |
-| D4 | Infrastructure as code: Terraform, CDK, or AWS CLI scripts | Terraform or CDK (reliable teardown) | Terraform is not installed on the Mac; CDK needs a Node setup that already exists |
-| D5 | Region | `us-east-1` (all prices below are for it) | Another region (for example `ap-south-1`) changes prices; not checked |
-| D6 | Task shape: one task with 3 containers, or 3 services | One task (section 2, option A) | See section 2 |
-| D7 | Rule R4 wording: does "one month's notice" meet the 30-day rule? | Owner's call | Eval V09 fails on it in 2 of 2 runs [repo] |
+## 1. The idea
 
-## 2. Architecture
+Run everything on **one small virtual server (EC2)** with Docker, the same way it runs on a laptop today. The AI model is not on our server: the app only sends HTTP requests to Gemini (embeddings) and Mercury (verdicts), so the server needs normal CPU and RAM, not a GPU.
 
 ```
-Internet --HTTPS--> ALB --> [ web :3015 ] --server-side--> [ api :4005 ] --x-api-key--> [ agents :4010 ]
-                                                                 |                           |
-                                                          S3 (private bucket)         RDS PostgreSQL + pgvector
-                                                          (task role, no keys)        (api tables + agents `rag` schema)
+Browser --HTTPS--> [ EC2 server ]
+                    Caddy (HTTPS, port 80/443, the only open ports)
+                      -> web   (Next.js)  -> api (NestJS) -> agents (Fastify)
+                                               |                  |
+                                               +------ db (Postgres + pgvector, a Docker container, data on the server's disk)
+                    PDFs: one private S3 bucket, reached with the server's IAM role (no keys on the server)
 ```
 
-The browser only talks to the web server (cookie, same origin); the API and agents are never called by the browser [repo: `docs/compliance-app-plan.md`, `NEXT_PUBLIC_API_URL` is not used by the web source].
+What we do NOT use, and why: no load balancer (Caddy does HTTPS), no RDS (Postgres is a container), no Fargate or ECS (no orchestration needed for one server), no ECR (images are built on the server), no gateway or proxy service. Fewer AWS services to learn, fewer bills to forget.
 
-**Compute: Amazon ECS on Fargate, ARM64.** AWS App Runner is closed to new customers since 2026-04-30; AWS points to ECS Express Mode [AWS]. Express Mode creates the cluster, task definition, service, ALB with HTTPS, auto scaling, alarms and security groups; no extra charge beyond the underlying resources; ARM64 supported; up to 25 services per ALB; default deployment is canary [AWS]. A service is private if you give it private subnets (internal ALB) [AWS].
+## 2. Words explained simply
 
-Two ways to shape it:
-- **A. One task, three containers (recommended).** web, api and agents in one task definition talk over `localhost`. Only web gets traffic from the ALB. No service-to-service networking to get wrong, one public IPv4 for the task instead of three. Cost: they scale and fail together, and a heavy PDF check can take CPU from web. Needs a plain ECS service behind the ALB (multi-container tasks with Express Mode were **not verified**).
-- **B. Three services.** web public, api and agents private. With **ECS Gateway** each service picks `PUBLIC` or `PRIVATE`, and a service that must never be internet-facing must filter on `PRIVATE` [AWS]. **Not stated in the docs:** how one service calls another privately (hostname format, security-group rules), and whether one gateway can hold both public and private services. These must be answered by a small experiment before B is chosen. Express Mode and Gateway do not work together [AWS].
+| Word | What it is |
+|---|---|
+| **EC2** | A virtual computer you rent by the hour. You log in with SSH and run Docker on it. You already know this one. |
+| **EBS** | The EC2 server's hard disk. Postgres data lives here. Billed per GB-month even when the server is stopped. |
+| **Security group** | The server's firewall. We open only ports 80 and 443 to the world, and SSH only to your own IP (or use Session Manager and open no SSH at all). |
+| **Elastic IP** | A fixed public address, so your domain keeps pointing at the server after a restart. Public IPv4 costs $0.005 per hour [AWS], about $3.65 a month. |
+| **IAM role (instance profile)** | Permission attached to the server itself, so the app can use one S3 bucket without any access keys in a file. |
+| **Docker Compose** | One file that starts all the containers together (web, api, agents, db, caddy). We already have a compose file for the database. |
+| **Caddy** | A small web server container that gets a free HTTPS certificate from Let's Encrypt automatically for your domain. This replaces a load balancer. |
+| **Migration (one-off task)** | A single command that creates or updates the database tables, run once per release. On one EC2 it is just `docker compose run --rm api npm run db:migrate`. "Migration task" in my earlier plan meant the same thing done as a separate container job on ECS. |
+| **ALB (Application Load Balancer)** | A managed AWS front door that spreads web traffic over many servers and handles HTTPS. It costs about $25 a month before any traffic [AWS rates]. Useful for many servers, not needed for one. |
+| **Fargate** | AWS runs your containers for you with no server to log in to. You pay per CPU and memory second. More moving parts than one EC2. |
+| **ECS and ECS Express Mode** | ECS is AWS's container scheduler. Express Mode is a shortcut that creates the Fargate service, a load balancer, HTTPS and autoscaling in one command. This was the earlier plan. Not chosen. |
+| **ECR** | AWS's storage for Docker images, needed by ECS. Not needed here. |
+| **RDS** | A Postgres database that AWS runs for you (backups, patches). About $14 a month [3rd]. Not chosen: Postgres in a container is enough for a demo. |
+| **Neon** | A hosted Postgres outside AWS with a free tier. An alternative to the Postgres container if you want no database to look after [unverified: free-tier limits and pgvector]. |
 
-**Database:** Amazon RDS for PostgreSQL 16, 17 or 18 supports pgvector 0.8.x [AWS]. `apps/agents/src/db/migrate.ts` runs `create extension if not exists vector`, so the database user the agents use must be allowed to create extensions (the RDS master user can). Aurora Serverless v2 can scale to 0 ACU, but the pages read conflict on minimum capacity and resume time, so RDS `db.t4g.micro` is the default [AWS conflict].
-
-**Storage:** one private S3 bucket (Block Public Access on, default encryption, 10 MB PDF cap already enforced by the API). The task role is the only principal with access; no access keys in production, and `S3_ENDPOINT` stays unset [repo: `.env.example`].
-
-**Secrets:** AWS Secrets Manager costs $0.40 per secret per month [AWS]; SSM Parameter Store standard parameters are free [AWS]. Whether Express Mode can inject either as environment variables is **not stated** in the docs read. Plain ECS task definitions can [unverified here].
-
-## 3. Environment contract per container (names only)
-
-| Container | Variables | Notes |
-|---|---|---|
-| agents | `DATABASE_URL`, `GEMINI_API_KEY`, `GEMINI_EMBED_MODEL`, `EMBED_DIMENSIONS`, `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY`, `AGENTS_API_KEY`, `LANGFUSE_*` (optional), `PORT` | In production the agents refuse to start without `AGENTS_API_KEY` [repo: `server.ts`]. Existing Dockerfile listens on 8080 and has a `/health` check. |
-| api | `DATABASE_URL`, `JWT_SECRET`, `INVITE_CODE`, `WEB_ORIGIN`, `AGENTS_URL`, `AGENTS_API_KEY`, `S3_BUCKET`, `S3_REGION`, `API_PORT` | `INVITE_CODE` empty in production closes sign-up [repo]. `ADMIN_EMAIL`/`ADMIN_PASSWORD` only for the one-off admin seed. |
-| web | `API_URL` (server side) | Next.js standalone build; `next.config.ts` has no `output: "standalone"` yet, so P1 adds it. |
-
-## 4. Cost (us-east-1, monthly, before LLM calls)
-
-Verified unit prices [AWS]: Fargate ARM $0.0000089944 per vCPU-second and $0.0000009889 per GB-second; ALB $0.0225 per hour plus $0.008 per LCU-hour; public IPv4 $0.005 per hour; ECR $0.10 per GB-month; Secrets Manager $0.40 per secret.
+## 3. Cost (us-east-1, monthly)
 
 | Item | About | Basis |
 |---|---|---|
-| Fargate ARM, 1 vCPU and 2 GB total (0.25+0.25+0.5 vCPU) | $29 | AWS rates; sizes are my estimate and must be load-tested |
-| ALB with 2 public IPs, small LCU use | $25 | AWS rates |
-| Public IPv4 on the task(s) (avoids a NAT Gateway) | $4 (A) to $11 (B) | AWS rate |
-| RDS `db.t4g.micro` plus 20 GB | $14 | [3rd] only |
-| Secrets, ECR, logs, S3 | $4 | partly AWS, partly estimate |
-| **Total** | **about $76 (A) to $83 (B)** | about $2.5 to $2.8 per day |
+| EC2 `t4g.medium` (2 vCPU ARM, 4 GB RAM), always on | $24.5 | $0.0336/h [3rd, one figure from a 2021 page] |
+| EBS 30 GB gp3 | $2.4 | $0.08/GB [unverified, from memory] |
+| Elastic IP (public IPv4) | $3.65 | AWS |
+| S3 (a few PDFs), Route 53 only if you move DNS there | under $1 | estimate |
+| **Total** | **about $31 a month, about $1 a day** | |
 
-$100 to $200 of credits is therefore about 1.5 to 2.5 months, not 6. **For an interview, deploy, demo, then delete the services**; deleting an Express Mode service removes its ALB, target group, security groups and alarms [AWS]. RDS and the S3 bucket must be deleted separately (final snapshot if the data matters). The LLM provider's own bill is separate, unless the choice is a Bedrock model, which would spend credits [unverified].
+With **$130 of credit** that is roughly 4 months always-on; deployed from 2026-12-20 for one or two weeks it costs about $15 to $30. A `t4g.small` (2 GB RAM) would be about $18 a month but may be too small for Postgres plus three Node apps plus PDF parsing: measure first (`docker stats` locally) before choosing. Mumbai (`ap-south-1`) is listed as cheaper on third-party sites, which I could not confirm; us-east-1 is the default here.
 
-Not verified: whether ALB, Fargate and RDS are all allowed on the Free plan (the FAQ list of excluded services could not be read). RDS creation is listed as a credit-earning activity, so RDS is probably allowed [AWS, inference].
+Stopping the server stops the compute charge, but the disk and the Elastic IP keep billing until you delete them. To end all cost: terminate the instance, release the Elastic IP, delete the volume and the bucket. Then check Billing the next day.
 
-## 5. Phases, with a gate after each
+Not verified: that EC2 is allowed on your account plan (Free or Paid). Check Billing > Account plan and Credits before the day. On the Free plan the account closes after 6 months or when credits run out [AWS].
 
-**P0: account guardrails (owner, in the console).** MFA on root, no daily use of root, an IAM Identity Center or IAM admin user, a Budgets alarm at a low amount, billing alerts to an email. Sign in locally with `aws login` or SSO; never paste keys into chat or a file. *Gate:* `aws sts get-caller-identity` works.
+## 4. The day (about half a day, in this order, each step has a check)
 
-**P1: containers (code; I write it, you review).** `apps/api/Dockerfile` and `apps/web/Dockerfile` (repo root as build context, like the agents one), `output: "standalone"` for web, `.dockerignore`, health checks, non-root user, ARM64 builds (native on this Mac, `buildx` for CI). A local compose profile that runs all three images against local Postgres. *Gate:* the 31-check browser smoke test (`npm run e2e -w @lease-os/web`) passes against the containers.
+1. **Account safety (once).** MFA on the root user, a Budgets alert at a low amount, work as an IAM or SSO user, not root. *Check:* a test budget email arrives.
+2. **S3 bucket.** Private, Block Public Access on, default encryption on. *Check:* the bucket page shows "Bucket and objects not public".
+3. **IAM role for the server.** Allow only read, write and delete on this one bucket. *Check:* the policy names exactly one bucket.
+4. **Launch EC2.** `t4g.medium`, Ubuntu or Amazon Linux (ARM64), 30 GB disk, the role above, a security group with 80/443 open to all and SSH only from your IP. Attach an Elastic IP. *Check:* you can SSH in.
+5. **Install Docker and Compose on the server.** *Check:* `docker run hello-world`.
+6. **DNS.** Point a subdomain of your domain (an A record) at the Elastic IP. Your domain is already used for SES: add a new record, do not touch the SES records. *Check:* `dig` shows the Elastic IP.
+7. **Put the app on the server.** `git clone` the repo, create a `.env` by hand on the server (`chmod 600`, never in Git): `DATABASE_URL`, `JWT_SECRET`, `INVITE_CODE`, `AGENTS_API_KEY`, `GEMINI_API_KEY`, `LLM_*`, `S3_BUCKET`, `S3_REGION` (no S3 keys, no `S3_ENDPOINT`). *Check:* `ls -l .env` shows owner-only.
+8. **Start it.** `docker compose up -d --build` (builds ARM images on the server), then the migration command from section 2, then seed the first admin the same way. *Check:* `docker compose ps` shows everything healthy; Caddy gets its certificate.
+9. **Prove it.** Open the site over HTTPS; run the browser smoke test against it (`WEB_URL=https://<your-subdomain> npm run e2e -w @lease-os/web`, 31 checks); try reading user B's document as user A (must fail); confirm the S3 bucket is not public; confirm sign-up needs the invite code. *Check:* 31 of 31.
+10. **Back up once.** `pg_dump` into the S3 bucket (a nightly cron line), and an EBS snapshot before the interview. *Check:* the dump file is in S3 and restores into a scratch database.
 
-**P2: AWS foundation.** VPC choice (default VPC is fine for a demo), S3 bucket, three ECR repositories (immutable tags, scan on push [AWS skill]), RDS PostgreSQL with pgvector, secrets, IAM roles (task execution role; task role limited to `s3:GetObject/PutObject/DeleteObject` on `leases/*` of the one bucket), security groups (database reachable only from the task). *Gate:* a one-off task connects to the DB and `create extension vector` succeeds.
+What I will write when you say go (not before): `Dockerfile`s for api and web, a production `docker-compose` file with Caddy, a `Caddyfile`, a deploy script, and the "AWS" version of the deploy guide. Work done in code; you do the account and console steps.
 
-**P3: deploy.** Push images, create the service (option A or B), run migrations as a one-off task (`npm run db:migrate`; whether `run-task` can reuse an Express Mode role is **not stated** in the docs, another reason option A uses a plain ECS service), seed the first admin with a one-off task, set `INVITE_CODE`. *Gate:* `/health` of api and agents returns 200 from inside the task; the public URL serves `/login`.
+## 5. Decisions for around 2026-12-20
 
-**P4: CI/CD.** GitHub OIDC role with least privilege (trust restricted to this repo and branch, no long-lived keys), a workflow that runs tests, builds ARM64 images, pushes to ECR and updates the service. The existing `.github/workflows/agents.yml` is the Cloud Run version and must be replaced. *Gate:* a push to the deploy branch updates the service; a bad push rolls back.
+| # | Decision | Notes |
+|---|---|---|
+| 1 | **Interview date** | Mercury shuts down **2026-12-28**. If the interview is on or before that day, Mercury is enough and no new LLM is needed for it. After that day every check fails until a replacement is set (only `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY` change, then rerun the evals). |
+| 2 | Server size | `t4g.small` or `t4g.medium`, after `docker stats` |
+| 3 | Subdomain name and where DNS lives | Route 53 or your current DNS |
+| 4 | Database: container (default) or Neon | Neon would remove the backup chore |
+| 5 | Region | us-east-1 default |
+| 6 | CI | Not now. The deploy is `git pull` and `docker compose up -d --build` on the server. A GitHub Actions pipeline can come later. |
+| 7 | R4 rule wording | Does "one month's notice" meet the 30-day rule? Eval V09 fails on it in 2 of 2 runs |
 
-**P5: prove it.** Run the evals with the replacement LLM before go-live; run the browser smoke test with `WEB_URL=<live URL>`; try as user A to read user B's document (must fail); check S3 objects are private; check sign-up is closed without the invite code. *Gate:* evals at least as good as the recorded results, smoke 31/31, no public S3 access.
+## 6. Risks and honest limits
 
-**P6: operate and tear down.** A short runbook: how to deploy, roll back, read logs, rotate `JWT_SECRET`, delete everything. A `teardown` command or Terraform destroy, a check that no ALB, NAT Gateway, RDS or Elastic IP remains (these are the usual surprise bills), and a billing check the next day.
-
-## 6. Risks to settle before a public link
-
-1. **Anyone with the invite code can spend your LLM quota.** M6 (per-user daily check quota, login rate limit) is not built. Keep the invite code private or do M6 first.
-2. **Admins can read every user's lease.** State it on the register page (already in the plan).
-3. **Mercury ends 2026-12-28.** No deploy is useful after that without D2.
-4. **Provider rate limits:** the Gemini free tier returned HTTP 429 during the evals on 2026-12-01 and the embed client gives up after about 14 seconds of retries. A demo with several uploads could hit it.
-5. **Soft prompt-injection defence and silent approvals** are known gaps (see `CLAUDE.md`); they are not fixed by deploying.
-6. **Express Mode canary deploys:** the docs say a metric alarm detects faulty deployments but do not say it rolls back automatically.
+- **One server is one point of failure.** If it dies, the site is down until you fix it; Docker `restart: unless-stopped` covers reboots only. Fine for a demo, not for customers.
+- **You patch it yourself** (OS updates, Docker). For a one- or two-week demo this is small.
+- **Backups are manual** (step 10). Without them, deleting the disk deletes the data.
+- **Anyone with the invite code can spend your LLM quota.** M6 (daily quota, login rate limit) is not built; keep the code private.
+- **Gemini free tier rate limit** (HTTP 429) broke an eval run on 2026-12-01; many uploads at once could hit it.
+- **Admins can read every user's lease**; known gap.
+- The earlier Fargate/ALB/RDS plan is kept in Git history (commit `da8bfe9`) if you ever want a production-style setup.
 
 ## 7. Sources
 
 - AWS Free Tier plans: https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/free-tier-plans.md
-- App Runner availability change: https://docs.aws.amazon.com/apprunner/latest/dg/apprunner-availability-change.html
-- ECS Express Mode: https://docs.aws.amazon.com/AmazonECS/latest/developerguide/express-service-overview.html and https://docs.aws.amazon.com/AmazonECS/latest/developerguide/express-service-work.html
-- ECS Gateway: https://docs.aws.amazon.com/AmazonECS/latest/developerguide/gateway-overview.html and https://docs.aws.amazon.com/AmazonECS/latest/developerguide/gateway-connect-service.html
-- Fargate, ALB, VPC (public IPv4), ECR and Secrets Manager pricing pages on aws.amazon.com
-- RDS PostgreSQL extension versions: https://docs.aws.amazon.com/AmazonRDS/latest/PostgreSQLReleaseNotes/postgresql-extensions.html
+- Public IPv4 price: https://aws.amazon.com/vpc/pricing/
+- ALB price: https://aws.amazon.com/elasticloadbalancing/pricing/
+- ECS Express Mode: https://docs.aws.amazon.com/AmazonECS/latest/developerguide/express-service-overview.html
+- EC2 price (check before relying on any number here): https://aws.amazon.com/ec2/pricing/on-demand/
